@@ -103,7 +103,7 @@ class SQLDatasetTests(unittest.TestCase):
         )
         return TestClient(app)
 
-    def _connect_sqlite(self, client: TestClient) -> dict:
+    def _connect_sqlite(self, client: TestClient):
         return client.post(
             "/datasets/sql/connections",
             data={"dialect": "sqlite", "name": "local"},
@@ -182,6 +182,7 @@ class SQLDatasetTests(unittest.TestCase):
         response = self._connect_sqlite(self._client("user-1"))
         connection_id = response.json()["connectionId"]
         connection = sql_connection_service.get_connection("user-1", connection_id)
+        assert connection is not None
         engine = sql_connection_service._build_engine(connection["config"])
         try:
             with engine.connect() as database:
@@ -304,11 +305,13 @@ class SQLDatasetTests(unittest.TestCase):
         metadata = metadata_path.read_text(encoding="utf-8")
         self.assertNotIn("top-secret-test-password", metadata)
         self.assertNotIn("reporter", metadata)
+        stored_connection = sql_connection_service.get_connection(
+            "user-1",
+            connection["connectionId"],
+        )
+        assert stored_connection is not None
         self.assertEqual(
-            sql_connection_service.get_connection(
-                "user-1",
-                connection["connectionId"],
-            )["config"]["password"],
+            stored_connection["config"]["password"],
             "top-secret-test-password",
         )
 
