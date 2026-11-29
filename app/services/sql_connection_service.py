@@ -12,7 +12,7 @@ from typing import Any, BinaryIO
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import MetaData, Table, create_engine, event, inspect, select
 from sqlalchemy.engine import Engine, URL
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from app.utils.path_utils import resolve_user_item_dir
 
@@ -40,11 +40,35 @@ _preview_cache_size = 0
 
 
 class SQLConnectionError(ValueError):
-    pass
+    def __init__(self, message: str, code: str = "sql_query_failed") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class SQLCredentialsConfigurationError(RuntimeError):
     pass
+
+
+def _classify_sql_error(error: SQLAlchemyError) -> str:
+    original_error = getattr(error, "orig", error)
+    sqlstate = (
+        getattr(original_error, "sqlstate", None)
+        or getattr(original_error, "pgcode", None)
+    )
+    message = str(original_error).lower()
+    if sqlstate == "42501" or "permission denied" in message:
+        return "sql_permission_denied"
+    if (
+        sqlstate in {"42P01", "3F000"}
+        or "does not exist" in message
+        or "undefined table" in message
+    ):
+        return "sql_table_unavailable"
+    if "password authentication failed" in message or "authentication failed" in message:
+        return "sql_authentication_failed"
+    if isinstance(error, OperationalError):
+        return "sql_connection_unavailable"
+    return "sql_query_failed"
 
 
 def _load_or_create_encryption_key() -> bytes:
@@ -300,7 +324,8 @@ def _read_table(
             return pd.read_sql_query(statement, connection)
     except SQLAlchemyError as error:
         raise SQLConnectionError(
-            f"Could not read SQL table ({type(error).__name__})"
+            "Could not read the selected SQL table",
+            code=_classify_sql_error(error),
         ) from error
     finally:
         engine.dispose()
@@ -348,7 +373,8 @@ def create_connection(
                 tables = _list_tables(engine)
         except SQLAlchemyError as error:
             raise SQLConnectionError(
-                f"Could not connect to SQL database ({type(error).__name__})"
+                "Could not connect to the database or list its tables",
+                code=_classify_sql_error(error),
             ) from error
         finally:
             engine.dispose()
@@ -404,7 +430,10 @@ def read_connection_table(
         table["name"] == table_name and table["schema"] == (schema or "")
         for table in list_tables(user_id, connection_id)
     ):
-        raise SQLConnectionError("Selected table is not available on this connection")
+        raise SQLConnectionError(
+            "Selected table is not available on this connection",
+            code="sql_table_unavailable",
+        )
     if limit is not None and 0 < limit <= PREVIEW_CACHE_MAX_ROWS:
         cache_key = (user_id, connection_id, schema or "", table_name)
         cached_preview = _read_cached_preview(cache_key, limit)
@@ -430,7 +459,8 @@ def list_tables(user_id: str, connection_id: str) -> list[dict[str, str]]:
         return tables
     except SQLAlchemyError as error:
         raise SQLConnectionError(
-            f"Could not list SQL tables ({type(error).__name__})"
+            "Could not list SQL tables",
+            code=_classify_sql_error(error),
         ) from error
     finally:
         engine.dispose()

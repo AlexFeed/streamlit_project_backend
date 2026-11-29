@@ -271,6 +271,26 @@ def create_sql_dataset(
     return meta
 
 
+def preview_sql_table(
+    user_id: str,
+    connection_id: str,
+    schema: str | None,
+    table: str,
+) -> dict:
+    dataframe = sql_connection_service.read_connection_table(
+        user_id,
+        connection_id,
+        schema,
+        table,
+        100,
+    )
+    return {
+        "fields": [str(column) for column in dataframe.columns],
+        "rows": json.loads(dataframe.to_json(orient="records", date_format="iso") or "[]"),
+        "returnedRows": len(dataframe),
+    }
+
+
 def _connection_has_datasets(user_id: str, connection_id: str) -> bool:
     user_dir = DATASETS_DIR / user_id
     if user_dir.is_dir():

@@ -45,6 +45,11 @@ async def create_sql_connection(
             config=config,
             sqlite_file=database_file.file if database_file else None,
         )
+    except sql_connection_service.SQLConnectionError as error:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": error.code},
+        ) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except sql_connection_service.SQLCredentialsConfigurationError as error:
@@ -70,6 +75,39 @@ async def get_sql_connection_tables(
         }
     except sql_connection_service.SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+    except sql_connection_service.SQLConnectionError as error:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": error.code},
+        ) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/sql/connections/{connection_id}/preview")
+async def preview_sql_table(
+    connection_id: str,
+    payload: SQLTableSelection,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+):
+    try:
+        return dataset_service.preview_sql_table(
+            current_user.id,
+            connection_id,
+            payload.schema_name,
+            payload.table,
+        )
+    except sql_connection_service.SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except sql_connection_service.SQLConnectionError as error:
+        status_code = 404 if "not found" in str(error).lower() else 400
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": error.code},
+        ) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -90,6 +128,12 @@ async def create_sql_dataset(
             payload.schema_name,
             payload.table,
         )
+    except sql_connection_service.SQLConnectionError as error:
+        status_code = 404 if "not found" in str(error).lower() else 400
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": error.code},
+        ) from error
     except ValueError as error:
         status_code = 404 if "not found" in str(error).lower() else 400
         raise HTTPException(status_code=status_code, detail=str(error)) from error

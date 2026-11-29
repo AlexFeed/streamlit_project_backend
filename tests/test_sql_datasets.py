@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 
 from app.api.datasets_routes import router as datasets_router
 from app.services import auth_service, dataset_service, sql_connection_service
@@ -222,6 +222,38 @@ class SQLDatasetTests(unittest.TestCase):
             self.assertEqual(second_preview.status_code, 200, second_preview.text)
             self.assertEqual(first_preview.json(), second_preview.json())
             self.assertEqual(read_table_spy.call_count, 1)
+
+    def test_sql_table_preview_reports_rows_and_actionable_error_codes(self):
+        client = self._client("user-1")
+        connection = self._connect_sqlite(client).json()
+        endpoint = (
+            f"/datasets/sql/connections/{connection['connectionId']}/preview"
+        )
+
+        preview = client.post(endpoint, json={"table": "sales"})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["fields"], ["region", "sales"])
+        self.assertEqual(
+            preview.json()["rows"],
+            [{"region": "North", "sales": 10}, {"region": "South", "sales": 20}],
+        )
+        self.assertEqual(preview.json()["returnedRows"], 2)
+
+        unavailable = client.post(endpoint, json={"table": "missing"})
+        self.assertEqual(unavailable.status_code, 400)
+        self.assertEqual(
+            unavailable.json()["detail"],
+            {"code": "sql_table_unavailable"},
+        )
+        permission_error = ProgrammingError(
+            "SELECT ...",
+            {},
+            Exception("permission denied for table sales"),
+        )
+        self.assertEqual(
+            sql_connection_service._classify_sql_error(permission_error),
+            "sql_permission_denied",
+        )
 
     def test_sqlite_connection_is_read_only(self):
         response = self._connect_sqlite(self._client("user-1"))

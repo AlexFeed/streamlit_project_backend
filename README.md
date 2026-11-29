@@ -582,6 +582,11 @@ selected table and never contain connection credentials.
 The table list is cached in server memory for 5 minutes, and small previews for
 30 seconds. Full tables and CSV snapshot files are not included in this cache.
 
+Before adding a table, the editor can check access and retrieve up to 100 rows
+with `POST /datasets/sql/connections/{connectionId}/preview` using the same
+JSON body. On SQL errors, the API returns a code in `detail.code`, such as
+`sql_permission_denied` or `sql_table_unavailable`.
+
 Deleting a SQL dataset also deletes its connection when no other dataset uses
 it. An unused connection can be discarded with `DELETE
 /datasets/sql/connections/{connectionId}`.
