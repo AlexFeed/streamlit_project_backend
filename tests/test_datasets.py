@@ -421,5 +421,274 @@ class DatasetTests(unittest.TestCase):
         self.assertTrue(victim_dir.exists())
 
 
+class DatasetRegistryTests(unittest.TestCase):
+    def test_resolves_builtin_formats_by_name_extension_and_fallback(self):
+        from app.domain.datasets import (
+            CsvDataset,
+            ExcelDataset,
+            TsvDataset,
+            dataset_registry,
+        )
+
+        self.assertIs(dataset_registry.resolve(format_name="csv"), CsvDataset)
+        self.assertIs(dataset_registry.resolve(format_name="tsv"), TsvDataset)
+        self.assertIs(dataset_registry.resolve(format_name="excel"), ExcelDataset)
+        self.assertIs(dataset_registry.resolve(filename="report.xlsx"), ExcelDataset)
+        self.assertIs(dataset_registry.resolve(filename="legacy.XLS"), ExcelDataset)
+        self.assertIs(dataset_registry.resolve(filename="table.tsv"), TsvDataset)
+        self.assertIs(dataset_registry.resolve(filename="unknown.txt"), CsvDataset)
+
+        with self.assertRaises(ValueError):
+            CsvDataset.from_config({}, path=None)
+
+        with self.assertRaises(ValueError):
+            dataset_registry.resolve(format_name="parquet")
+
+        with self.assertRaises(ValueError):
+            dataset_registry.resolve(format_name="excell", filename="report.xlsx")
+
+    def test_custom_non_file_dataset_works_across_preview_and_zip_export(self):
+        import zipfile
+        from typing import ClassVar
+
+        from app.domain.datasets import BaseDataset, DatasetRegistry
+        from app.services import generator_service, preview_service
+
+        class SyntheticSqlDataset(BaseDataset):
+            format_name: ClassVar[str] = "synthetic_sql"
+            is_file_based: ClassVar[bool] = False
+            export_requirements: ClassVar[tuple[str, ...]] = ("sqlalchemy>=2.0",)
+
+            def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+                frame = pd.DataFrame(
+                    {"region": ["North", "South", "East"], "sales": [10, 20, 30]}
+                )
+                return frame.head(nrows) if nrows is not None else frame
+
+            @classmethod
+            def build_export_source(cls, source: dict) -> dict:
+                return {
+                    **super().build_export_source(source),
+                    "query": source.get("query", "SELECT * FROM sales"),
+                    "connectionEnv": source.get("connectionEnv", "DB_URL"),
+                }
+
+            @classmethod
+            def export_loader_lines(cls) -> list[str]:
+                return [
+                    "return pd.DataFrame({'region': ['North'], 'sales': [10]})",
+                ]
+
+        registry = DatasetRegistry()
+        registry.register(SyntheticSqlDataset)
+
+        instance = registry.open(
+            meta={
+                "format": "synthetic_sql",
+                "query": "SELECT * FROM sales",
+                "password": "secret-must-not-export",
+            }
+        )
+        fields, field_types = instance.extract_schema(sample_rows=2)
+        self.assertEqual(fields, ["region", "sales"])
+        self.assertEqual(field_types, {"region": "string", "sales": "number"})
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            datasets_dir = Path(temp_dir)
+            ds_dir = datasets_dir / "user-1" / "sql-ds-1"
+            ds_dir.mkdir(parents=True, exist_ok=True)
+            (ds_dir / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "datasetId": "sql-ds-1",
+                        "userId": "user-1",
+                        "name": "sales_table",
+                        "format": "synthetic_sql",
+                        "query": "SELECT * FROM sales",
+                        "password": "secret-must-not-export",
+                        "fields": ["region", "sales"],
+                        "fieldTypes": {"region": "string", "sales": "number"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            schema = {
+                "version": 2,
+                "dashboard": {"title": "SQL Dashboard", "grid": {"columns": 12}},
+                "dataSources": [
+                    {
+                        "type": "backend_dataset",
+                        "datasetId": "sql-ds-1",
+                        "name": "sales_table",
+                        "format": "synthetic_sql",
+                    }
+                ],
+                "filters": [],
+                "views": [
+                    {
+                        "id": "metric-1",
+                        "type": "metric",
+                        "datasetId": "sql-ds-1",
+                        "order": 1,
+                        "layout": {"width": 4, "height": 160},
+                        "field": "sales",
+                        "aggregation": "sum",
+                    }
+                ],
+            }
+
+            with (
+                patch.object(dataset_service, "DATASETS_DIR", datasets_dir),
+                patch.object(dataset_service, "dataset_registry", registry),
+                patch.object(generator_service, "dataset_registry", registry),
+                patch.object(preview_service, "dataset_registry", registry),
+            ):
+                preview = dataset_service.get_dataset_preview(
+                    "user-1",
+                    "sql-ds-1",
+                    limit=2,
+                )
+                assert preview is not None
+                self.assertEqual(preview["returnedRows"], 2)
+                self.assertEqual(preview["rows"][0]["region"], "North")
+
+                preview_svc = preview_service.PreviewService(ttl_seconds=60)
+                created = preview_svc.create_preview("user-1", schema)
+                session = preview_svc.get_preview(created["sessionId"])
+                self.assertEqual(session["datasetsPaths"], {})
+
+                with self.assertRaises(ValueError):
+                    preview_svc.create_preview("user-2", schema)
+
+                missing_sql_schema = {
+                    **schema,
+                    "dataSources": [
+                        {
+                            **schema["dataSources"][0],
+                            "datasetId": "missing-sql-ds",
+                        }
+                    ],
+                }
+                with self.assertRaises(ValueError):
+                    preview_svc.create_preview("user-1", missing_sql_schema)
+
+                zip_buffer = generator_service.build_dashboard_zip("user-1", schema)
+                with zipfile.ZipFile(zip_buffer, "r") as archive:
+                    names = set(archive.namelist())
+                    self.assertNotIn("data/sales_table", names)
+                    requirements = archive.read("requirements.txt").decode("utf-8")
+                    self.assertIn("sqlalchemy>=2.0", requirements)
+                    app_code = archive.read("app.py").decode("utf-8")
+                    compile(app_code, "app.py", "exec")
+                    self.assertNotIn("secret-must-not-export", app_code)
+                    self.assertIn("synthetic_sql", app_code)
+
+    def test_save_dataset_persists_custom_detected_options_and_protects_system_keys(
+        self,
+    ):
+        from typing import ClassVar
+
+        from app.domain.datasets import DatasetRegistry, FileDataset
+
+        class SyntheticJsonDataset(FileDataset):
+            format_name: ClassVar[str] = "synthetic_json"
+            extensions: ClassVar[tuple[str, ...]] = (".sjson",)
+
+            def __init__(
+                self,
+                path: Path | str,
+                recordsPath: str | None = None,
+                **options,
+            ) -> None:
+                super().__init__(path=path, **options)
+                self.records_path = recordsPath
+
+            def detect_options(self) -> dict:
+                payload = json.loads(self.path.read_text(encoding="utf-8"))
+                self.records_path = "items" if "items" in payload else "rows"
+                return {
+                    "recordsPath": self.records_path,
+                    "userId": "spoofed-user",
+                }
+
+            def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+                payload = json.loads(self.path.read_text(encoding="utf-8"))
+                rows = payload[self.records_path or "rows"]
+                frame = pd.DataFrame(rows)
+                return frame.head(nrows) if nrows is not None else frame
+
+            @classmethod
+            def export_loader_lines(cls) -> list[str]:
+                return ["return pd.DataFrame()"]
+
+        registry = DatasetRegistry()
+        registry.register(SyntheticJsonDataset)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            datasets_dir = Path(temp_dir)
+            upload = UploadFile(
+                filename="events.sjson",
+                file=io.BytesIO(
+                    json.dumps({"items": [{"name": "click", "count": 3}]}).encode(
+                        "utf-8"
+                    )
+                ),
+            )
+            with (
+                patch.object(dataset_service, "DATASETS_DIR", datasets_dir),
+                patch.object(dataset_service, "dataset_registry", registry),
+            ):
+                saved = dataset_service.save_dataset("user-1", upload)
+                self.assertEqual(saved["format"], "synthetic_json")
+                self.assertEqual(saved["recordsPath"], "items")
+                self.assertEqual(saved["userId"], "user-1")
+                self.assertIsNone(saved["delimiter"])
+                self.assertIsNone(saved["sheetName"])
+
+                preview = dataset_service.get_dataset_preview(
+                    "user-1",
+                    saved["datasetId"],
+                )
+                assert preview is not None
+                self.assertEqual(preview["rows"], [{"name": "click", "count": 3}])
+
+    def test_excel_upload_parses_workbook_only_once(self):
+        buffer = io.BytesIO()
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            pd.DataFrame({"region": ["A", "B"], "sales": [10, 20]}).to_excel(
+                writer,
+                sheet_name="Summary",
+                index=False,
+            )
+            pd.DataFrame({"region": ["C"], "sales": [99]}).to_excel(
+                writer,
+                sheet_name="Details",
+                index=False,
+            )
+
+        upload = UploadFile(
+            filename="report.xlsx",
+            file=io.BytesIO(buffer.getvalue()),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with (
+                patch.object(dataset_service, "DATASETS_DIR", Path(temp_dir)),
+                patch(
+                    "app.domain.datasets.excel_dataset.pd.ExcelFile",
+                    wraps=pd.ExcelFile,
+                ) as excel_file_mock,
+            ):
+                saved = dataset_service.save_dataset(
+                    user_id="user-1",
+                    file=upload,
+                    sheet_name="Details",
+                )
+
+        self.assertEqual(excel_file_mock.call_count, 1)
+        self.assertEqual(saved["sheetName"], "Details")
+        self.assertEqual(saved["fields"], ["region", "sales"])
+
+
 if __name__ == "__main__":
     unittest.main()

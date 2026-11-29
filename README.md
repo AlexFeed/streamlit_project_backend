@@ -813,6 +813,12 @@ app/
 │   ├── projects_routes.py        → CRUD /projects
 │   ├── preview_routes.py         → CRUD /preview
 │   └── generate_routes.py        → POST /generate (ZIP archive builder)
+├── domain/
+│   └── datasets/
+│       ├── base_dataset.py       → BaseDataset & FileDataset contracts, field type inference
+│       ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, encoding auto-detection
+│       ├── excel_dataset.py      → ExcelDataset workbook reader and sheet inspection
+│       └── dataset_registry.py   → DatasetRegistry format/extension resolution and export requirements
 ├── schemas/
 │   └── dashboard.py              → Pydantic v2 models & Dashboard Schema v2 validation
 ├── utils/
@@ -820,7 +826,7 @@ app/
 │   └── schema_utils.py           → schema helpers and string literal utilities
 └── services/
     ├── auth_service.py           → JWT, Argon2 hashing, storage/users/users.json
-    ├── dataset_service.py        → CSV/TSV/Excel saving, encoding & type inference, row sampling
+    ├── dataset_service.py        → dataset persistence, metadata lifecycle, row sampling via DatasetRegistry
     ├── project_service.py        → project storage in storage/projects/<userId>/<projectId>
     ├── preview_service.py        → Streamlit preview session management and TTL
     ├── preview_runtime_service.py→ background Streamlit process runner (port 8501)

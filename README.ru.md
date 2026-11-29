@@ -813,6 +813,12 @@ app/
 │   ├── projects_routes.py        → CRUD /projects
 │   ├── preview_routes.py         → CRUD /preview
 │   └── generate_routes.py        → POST /generate (сборка ZIP-архива)
+├── domain/
+│   └── datasets/
+│       ├── base_dataset.py       → базовые классы BaseDataset и FileDataset, определение типов колонок
+│       ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, автоопределение кодировки
+│       ├── excel_dataset.py      → ExcelDataset для книг Excel и инспекции листов
+│       └── dataset_registry.py   → DatasetRegistry для выбора формата/расширения и зависимостей экспорта
 ├── schemas/
 │   └── dashboard.py              → Pydantic v2 модели и валидация Dashboard Schema v2
 ├── utils/
@@ -820,7 +826,7 @@ app/
 │   └── schema_utils.py           → утилиты работы со схемой и строковыми литералами
 └── services/
     ├── auth_service.py           → JWT, Argon2 хеширование, storage/users/users.json
-    ├── dataset_service.py        → сохранение CSV/TSV/Excel, автоопределение кодировки и типов, выборка строк
+    ├── dataset_service.py        → хранение датасетов, жизненный цикл метаданных и выборка строк через DatasetRegistry
     ├── project_service.py        → хранение проектов в storage/projects/<userId>/<projectId>
     ├── preview_service.py        → управление сессиями Streamlit-предпросмотра и их TTL
     ├── preview_runtime_service.py→ фоновый запуск процесса Streamlit (порт 8501)

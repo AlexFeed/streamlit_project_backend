@@ -2,6 +2,7 @@ import io
 import zipfile
 from pathlib import Path
 
+from app.domain.datasets import BaseDataset, dataset_registry
 from app.services import dataset_service
 from app.services.renderers.export_render import render_export_dashboard_code
 from app.utils.schema_utils import (
@@ -9,8 +10,7 @@ from app.utils.schema_utils import (
     python_string_literal,
 )
 
-BASE_REQUIREMENTS = "streamlit>=1.57\npandas>=2.2\n"
-EXCEL_REQUIREMENTS = f"{BASE_REQUIREMENTS}openpyxl>=3.1\n"
+BASE_REQUIREMENTS = ("streamlit>=1.57", "pandas>=2.2")
 
 # Helpful files for users who download and run locally
 EXPORT_README_MD = r"""
@@ -85,63 +85,82 @@ def generate_dashboard_header(schema: dict) -> list[str]:
     ]
 
 
-def generate_dataframe_setup(schema: dict) -> list[str]:
-    data_sources = [
-        {
-            "datasetId": ds.get("datasetId") or "default",
-            "name": ds.get("name") or "data.csv",
-            "format": ds.get("format") or "csv",
-            "delimiter": ds.get("delimiter"),
-            "encoding": ds.get("encoding"),
-            "sheetName": ds.get("sheetName"),
-        }
-        for ds in schema.get("dataSources", [])
+def _sanitize_export_sources(
+    sources: list[dict],
+) -> tuple[list[dict], dict[str, type[BaseDataset]]]:
+    data_sources: list[dict] = []
+    loaders_by_format: dict[str, type[BaseDataset]] = {}
+
+    for ds in sources:
+        dataset_cls = dataset_registry.resolve(
+            format_name=ds.get("format"),
+            filename=ds.get("name"),
+        )
+        export_source = dataset_cls.build_export_source(ds)
+        export_source["format"] = dataset_cls.format_name
+        data_sources.append(export_source)
+        loaders_by_format[dataset_cls.format_name] = dataset_cls
+
+    return data_sources, loaders_by_format
+
+
+def generate_dataframe_setup(
+    data_sources: list[dict],
+    loaders_by_format: dict[str, type[BaseDataset]],
+) -> list[str]:
+    loader_lines = [
+        "@st.cache_data(show_spinner=False)",
+        "def load_dataset(source, data_dir):",
+        "    file_format = source.get('format') or 'csv'",
     ]
+    for index, (fmt, dataset_cls) in enumerate(loaders_by_format.items()):
+        branch = "if" if index == 0 else "elif"
+        loader_lines.append(f"    {branch} file_format == {fmt!r}:")
+        loader_lines.extend(
+            f"        {line}" for line in dataset_cls.export_loader_lines()
+        )
+    loader_lines.append(
+        "    raise ValueError(f'Unsupported dataset format: {file_format}')"
+    )
 
     return [
         "DATA_DIR = Path(__file__).parent / 'data'",
         f"DATA_SOURCES = {data_sources!r}",
         "",
-        "@st.cache_data(show_spinner=False)",
-        "def load_dataset(path, file_format='csv', delimiter=None, encoding=None, sheet_name=None):",
-        "    lower_path = str(path).lower()",
-        "    if file_format == 'excel' or lower_path.endswith(('.xlsx', '.xls')):",
-        "        return pd.read_excel(path, sheet_name=sheet_name or 0)",
-        "    sep = delimiter if delimiter else ('\\t' if lower_path.endswith('.tsv') else ',')",
-        "    return pd.read_csv(path, sep=sep, encoding=encoding, low_memory=False)",
+        *loader_lines,
         "",
         "datasets = {}",
         "for source in DATA_SOURCES:",
-        "    data_path = DATA_DIR / source['name']",
-        "    if not data_path.exists():",
-        "        st.error(f'Data file not found: {data_path}')",
-        "        st.stop()",
         "    try:",
-        "        datasets[source['datasetId']] = load_dataset(str(data_path), file_format=source.get('format'), delimiter=source.get('delimiter'), encoding=source.get('encoding'), sheet_name=source.get('sheetName'))",
+        "        datasets[source['datasetId']] = load_dataset(source, DATA_DIR)",
         "    except Exception as e:",
-        "        st.error(f'Failed to read file ({source[\"name\"]}): {e}')",
+        "        source_label = source.get('name') or source['datasetId']",
+        "        st.error(f'Failed to read data ({source_label}): {e}')",
         "        st.stop()",
         "",
     ]
 
 
 def generate_streamlit_code(schema: dict) -> str:
+    sanitized_sources, loaders_by_format = _sanitize_export_sources(
+        schema.get("dataSources", [])
+    )
+    export_schema = {**schema, "dataSources": sanitized_sources}
+
     code: list[str] = []
 
     code.extend(generate_imports())
-    code.extend(generate_dashboard_header(schema))
-    code.extend(generate_dataframe_setup(schema))
-    code.extend(render_export_dashboard_code(schema))
+    code.extend(generate_dashboard_header(export_schema))
+    code.extend(generate_dataframe_setup(sanitized_sources, loaders_by_format))
+    code.extend(render_export_dashboard_code(export_schema))
 
     return "\n".join(code)
 
 
-def _build_requirements_txt(dataset_files: list[tuple[Path, str]]) -> str:
-    has_excel = any(
-        file_name.lower().endswith((".xlsx", ".xls"))
-        for _, file_name in dataset_files
-    )
-    return EXCEL_REQUIREMENTS if has_excel else BASE_REQUIREMENTS
+def _build_requirements_txt(export_sources: list[dict]) -> str:
+    extra_requirements = dataset_registry.collect_export_requirements(export_sources)
+    requirements = [*BASE_REQUIREMENTS, *extra_requirements]
+    return "\n".join(requirements) + "\n"
 
 
 def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
@@ -151,34 +170,53 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
 
     used_names: set[str] = set()
     dataset_files: list[tuple[Path, str]] = []
-    export_sources: list[dict] = []
+    resolved_sources: list[dict] = []
 
     for ds in data_sources:
         dataset_id = ds.get("datasetId")
         if not dataset_id:
             raise ValueError("datasetId is required")
 
-        dataset_path = dataset_service.get_dataset_path(user_id, dataset_id)
         dataset_meta = dataset_service.get_dataset_meta(user_id, dataset_id)
-        if not dataset_path or not dataset_meta:
+        if not dataset_meta:
             raise DatasetNotFoundError("Dataset not found")
 
-        file_name = dataset_meta["name"]
-        if file_name in used_names:
-            file_name = f"{dataset_id}_{file_name}"
-        used_names.add(file_name)
+        dataset_cls = dataset_registry.resolve(
+            format_name=dataset_meta.get("format") or ds.get("format"),
+            filename=dataset_meta.get("name") or ds.get("name"),
+        )
+        ds_overrides = {key: value for key, value in ds.items() if value is not None}
+        merged_source = {**dataset_meta, **ds_overrides}
 
-        export_sources.append({**ds, "name": file_name})
-        dataset_files.append((dataset_path, file_name))
+        if dataset_cls.is_file_based:
+            dataset_path = dataset_service.get_dataset_path(user_id, dataset_id)
+            if not dataset_path:
+                raise DatasetNotFoundError("Dataset not found")
 
-    code = generate_streamlit_code({**schema, "dataSources": export_sources})
+            source_name = dataset_meta["name"]
+            if source_name in used_names:
+                source_name = f"{dataset_id}_{source_name}"
+            used_names.add(source_name)
+            dataset_files.append((dataset_path, source_name))
+        else:
+            source_name = dataset_meta.get("name") or ds.get("name")
+
+        resolved_sources.append(
+            {
+                **merged_source,
+                "name": source_name,
+                "format": dataset_cls.format_name,
+            }
+        )
+
+    code = generate_streamlit_code({**schema, "dataSources": resolved_sources})
 
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
         zip_file.writestr("app.py", code)
         for dataset_path, file_name in dataset_files:
             zip_file.write(dataset_path, f"data/{file_name}")
-        zip_file.writestr("requirements.txt", _build_requirements_txt(dataset_files))
+        zip_file.writestr("requirements.txt", _build_requirements_txt(resolved_sources))
         zip_file.writestr("README.md", EXPORT_README_MD)
         zip_file.writestr("run_local.bat", EXPORT_RUN_LOCAL_BAT)
         zip_file.writestr("run_local.sh", EXPORT_RUN_LOCAL_SH)
