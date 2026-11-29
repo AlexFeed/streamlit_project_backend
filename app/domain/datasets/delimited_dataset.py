@@ -1,0 +1,150 @@
+import codecs
+import csv
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pandas as pd
+
+from app.domain.datasets.base_dataset import FileDataset
+
+
+def detect_file_encoding(file_path: Path, sample_size: int = 65536) -> str:
+    """
+    Full automatic encoding detection:
+    1. BOM signatures (utf-8-sig, utf-16-le, utf-16-be)
+    2. Fast-path for valid UTF-8
+    3. Universal charset-normalizer detector
+    4. Fallback for corrupted data
+    """
+    with file_path.open("rb") as f:
+        raw = f.read(sample_size)
+
+    if not raw:
+        return "utf-8"
+
+    # 1. Check BOM signatures (critical for Excel exports)
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if raw.startswith(b"\xff\xfe"):
+        return "utf-16-le"
+    if raw.startswith(b"\xfe\xff"):
+        return "utf-16-be"
+
+    # 2. Check strict UTF-8
+    try:
+        raw.decode("utf-8")
+        return "utf-8"
+    except UnicodeDecodeError:
+        pass
+
+    # 3. Universal statistical detection
+    try:
+        import charset_normalizer
+
+        matches = charset_normalizer.from_bytes(raw)
+        best = matches.best()
+        if best and best.encoding:
+            enc = best.encoding.lower()
+            # mac_cyrillic is a common false-positive artifact of charset-normalizer on Cyrillic text:
+            # in real-world systems (Excel, 1C) it is always Windows-1251 (CP1251)
+            if "mac" in enc and "cyrillic" in enc:
+                return "cp1251"
+            try:
+                return codecs.lookup(enc).name
+            except Exception:
+                return enc
+    except Exception:
+        pass
+
+    # 4. Fallback when the file is heavily corrupted
+    try:
+        raw.decode("cp1251")
+        return "cp1251"
+    except UnicodeDecodeError:
+        pass
+
+    raise ValueError(
+        f"Failed to automatically detect encoding for file '{file_path.name}'. "
+        "Please select the encoding manually when uploading the dataset."
+    )
+
+
+class DelimitedDataset(FileDataset):
+    """Base class for delimiter-separated text datasets (CSV, TSV)."""
+
+    default_delimiter: ClassVar[str] = ","
+
+    def __init__(
+        self,
+        path: Path | str,
+        delimiter: str | None = None,
+        encoding: str | None = None,
+        **options: Any,
+    ) -> None:
+        super().__init__(path=path, **options)
+        self.delimiter = delimiter
+        self.encoding = encoding
+
+    def detect_options(self) -> dict[str, Any]:
+        if not self.encoding or self.encoding == "auto":
+            # Auto-detect the data source encoding
+            self.encoding = detect_file_encoding(self.path)
+
+        if not self.delimiter or self.delimiter == "auto":
+            # Auto-detect the delimiter using Python's CSV sniffer
+            try:
+                with self.path.open("r", encoding=self.encoding, errors="ignore") as f:
+                    sample = "".join([f.readline() for _ in range(5)])
+                    sniffed = csv.Sniffer().sniff(sample, delimiters=",;\t| ")
+                    self.delimiter = sniffed.delimiter
+            except Exception:
+                self.delimiter = self.default_delimiter
+
+        return {
+            "delimiter": self.delimiter,
+            "encoding": self.encoding,
+        }
+
+    def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+        sep = self.delimiter or self.default_delimiter
+        return pd.read_csv(
+            self.path,
+            sep=sep,
+            encoding=self.encoding,
+            nrows=nrows,
+            low_memory=False,
+        )
+
+    @classmethod
+    def build_export_source(cls, source: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **super().build_export_source(source),
+            "delimiter": source.get("delimiter"),
+            "encoding": source.get("encoding"),
+        }
+
+    @classmethod
+    def export_loader_lines(cls) -> list[str]:
+        return [
+            "path = data_dir / source['name']",
+            "if not path.exists():",
+            "    raise FileNotFoundError(f'Data file not found: {path}')",
+            f"sep = source.get('delimiter') or {cls.default_delimiter!r}",
+            "return pd.read_csv(path, sep=sep, encoding=source.get('encoding'), low_memory=False)",
+        ]
+
+
+class CsvDataset(DelimitedDataset):
+    """Comma/delimiter-separated CSV dataset."""
+
+    format_name: ClassVar[str] = "csv"
+    extensions: ClassVar[tuple[str, ...]] = (".csv",)
+    default_delimiter: ClassVar[str] = ","
+
+
+class TsvDataset(DelimitedDataset):
+    """Tab-separated TSV dataset."""
+
+    format_name: ClassVar[str] = "tsv"
+    extensions: ClassVar[tuple[str, ...]] = (".tsv",)
+    default_delimiter: ClassVar[str] = "\t"

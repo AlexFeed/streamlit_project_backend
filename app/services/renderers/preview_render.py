@@ -1,10 +1,18 @@
 import os
+import sys
+from pathlib import Path
 
-import pandas as pd
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
 from render_core import NATIVE_PAGE_STYLE, render_multipage_dashboard
+
+# Ensure backend root is importable even when preview_render.py is run standalone.
+_BACKEND_ROOT = str(Path(__file__).resolve().parents[3])
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+
+from app.domain.datasets import dataset_registry  # noqa: E402
 
 # Server-side script executed by Streamlit runtime for live dashboard preview
 
@@ -77,36 +85,27 @@ def notify_parent_ready():
 # Cache loaded datasets in memory to speed up subsequent filter reruns
 @st.cache_data(show_spinner=False)
 def load_dataset(
-        path: str,
-        file_format: str | None = None,
-        delimiter: str | None = None,
-        sheet_name: str | None = None,
-        encoding: str | None = None,
+    ds_config: dict,
+    file_path: str | None = None,
 ):
-    lower_path = path.lower()
-    if file_format == "excel" or lower_path.endswith((".xlsx", ".xls")):
-        return pd.read_excel(path, sheet_name=sheet_name or 0)
+    return dataset_registry.open(meta=ds_config, path=file_path).read_dataframe()
 
-    sep = delimiter if delimiter else ("\t" if lower_path.endswith(".tsv") else ",")
-    return pd.read_csv(path, sep=sep, encoding=encoding, low_memory=False)
 
 data_sources_by_id = {
     ds.get("datasetId"): ds
     for ds in schema.get("dataSources", [])
     if ds.get("datasetId")
 }
+dataset_ids = list(
+    dict.fromkeys([*data_sources_by_id.keys(), *datasets_paths.keys()])
+)
 
 datasets = {}
-for ds_id, file_path in datasets_paths.items():
+for ds_id in dataset_ids:
     ds_config = data_sources_by_id.get(ds_id, {})
+    file_path = datasets_paths.get(ds_id)
     try:
-        datasets[ds_id] = load_dataset(
-            file_path,
-            file_format=ds_config.get("format"),
-            delimiter=ds_config.get("delimiter"),
-            sheet_name=ds_config.get("sheetName"),
-            encoding=ds_config.get("encoding"),
-        )
+        datasets[ds_id] = load_dataset(ds_config, file_path)
     except Exception as error:
         display_name = ds_config.get("name") or ds_id
         st.error(f"Failed to read data ({display_name}): {error}")

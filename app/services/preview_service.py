@@ -7,8 +7,9 @@ from threading import RLock
 from typing import Any
 from urllib.parse import urlencode
 
+from app.domain.datasets import dataset_registry
 from app.schemas.dashboard import validate_dashboard_schema
-from app.services.dataset_service import get_dataset_path
+from app.services.dataset_service import get_dataset_meta, get_dataset_path
 
 
 class PreviewNotFoundError(ValueError):
@@ -133,6 +134,15 @@ class PreviewService:
             ds_id = ds.get("datasetId")
             if not ds_id:
                 raise ValueError("datasetId is required for each dataSource")
+            dataset_meta = get_dataset_meta(user_id, ds_id)
+            dataset_cls = dataset_registry.resolve(
+                format_name=(dataset_meta or {}).get("format") or ds.get("format"),
+                filename=(dataset_meta or {}).get("name") or ds.get("name"),
+            )
+            if not dataset_cls.is_file_based:
+                if not dataset_meta:
+                    raise ValueError(f"Dataset '{ds_id}' not found")
+                continue
             path = self._get_dataset_path_or_raise(user_id, ds_id)
             datasets_paths[ds_id] = str(path.resolve())
 

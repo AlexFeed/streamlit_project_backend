@@ -51,7 +51,7 @@ class DataSource(BaseModel):
     type: Literal["backend_dataset"] = "backend_dataset"
     dataset_id: str | None = Field(default=None, alias="datasetId")
     name: str = "data.csv"
-    format: str | None = "csv"
+    format: str | None = None
     delimiter: str | None = None
     encoding: str | None = None
     sheet_name: str | None = Field(default=None, alias="sheetName")

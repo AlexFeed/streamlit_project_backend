@@ -178,6 +178,57 @@ class GenerateZipRouteTests(unittest.TestCase):
             compile(app_code, "app.py", "exec")
             self.assertIn("'sheetName': 'Details'", app_code)
 
+    def test_export_preserves_saved_metadata_when_request_omits_format_and_options(
+        self,
+    ):
+        excel_meta = self._save_excel(
+            "user-1",
+            "report.xlsx",
+            {
+                "Summary": pd.DataFrame({"sales": [10]}),
+                "Details": pd.DataFrame({"sales": [42, 58]}),
+            },
+            sheet_name="Details",
+        )
+        csv_upload = UploadFile(
+            filename="ru_sales.csv",
+            file=io.BytesIO("регион;sales\nМосква;10\n".encode("cp1251")),
+        )
+        csv_meta = dataset_service.save_dataset(
+            user_id="user-1",
+            file=csv_upload,
+            encoding="cp1251",
+        )
+        # Client omits format, sheetName, delimiter, and encoding.
+        schema = make_export_schema(
+            [
+                {
+                    "type": "backend_dataset",
+                    "datasetId": excel_meta["datasetId"],
+                },
+                {
+                    "type": "backend_dataset",
+                    "datasetId": csv_meta["datasetId"],
+                },
+            ]
+        )
+
+        response = self._make_client("user-1").post(
+            "/generate",
+            json={"schema": schema},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(response.content), "r") as archive:
+            requirements = archive.read("requirements.txt").decode("utf-8")
+            self.assertIn("openpyxl", requirements)
+            app_code = archive.read("app.py").decode("utf-8")
+            compile(app_code, "app.py", "exec")
+            self.assertIn("pd.read_excel", app_code)
+            self.assertIn("'sheetName': 'Details'", app_code)
+            self.assertIn("'delimiter': ';'", app_code)
+            self.assertIn("'encoding': 'cp1251'", app_code)
+
     def test_disambiguates_duplicate_dataset_filenames_in_zip(self):
         first = self._save_csv("user-1", "sales.csv", b"region,sales\nA,10\n")
         second = self._save_csv("user-1", "sales.csv", b"region,sales\nB,99\n")

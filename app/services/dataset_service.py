@@ -1,5 +1,3 @@
-import codecs
-import csv
 import json
 import re
 import shutil
@@ -7,40 +5,18 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-import pandas as pd
 from fastapi import UploadFile
-from pandas.api.types import (
-    is_bool_dtype,
-    is_datetime64_any_dtype,
-    is_numeric_dtype,
-)
 
+from app.domain.datasets import (
+    ExcelDataset,
+    dataset_registry,
+    infer_field_type,
+)
 from app.utils.path_utils import is_safe_path_segment, resolve_user_item_dir
 
 # Upload a dataset to the backend and extract metadata (column names)
 
 DATASETS_DIR = Path("storage/datasets")
-
-
-def _infer_field_type(series) -> str:
-    if is_bool_dtype(series):
-        return "boolean"
-    if is_numeric_dtype(series):
-        return "number"
-    if is_datetime64_any_dtype(series):
-        return "datetime"
-
-    non_empty = series.dropna()
-    if not non_empty.empty:
-        parsed_dates = pd.to_datetime(
-            non_empty,
-            errors="coerce",
-            format="mixed",
-        )
-        if parsed_dates.notna().mean() >= 0.9:
-            return "datetime"
-
-    return "string"
 
 
 def _now() -> str:
@@ -58,84 +34,23 @@ def _dataset_dir(user_id: str, dataset_id: str) -> Path:
     return dataset_dir
 
 
-def _data_file(user_id: str, dataset_id: str, filename: str = "data.csv") -> Path:
+def _data_file_path(user_id: str, dataset_id: str, filename: str = "data.csv") -> Path:
     if not is_safe_path_segment(filename):
         raise ValueError("Invalid dataset filename")
     return _dataset_dir(user_id, dataset_id) / filename
 
 
-def _meta_file(user_id: str, dataset_id: str) -> Path:
+def _meta_file_path(user_id: str, dataset_id: str) -> Path:
     return _dataset_dir(user_id, dataset_id) / "meta.json"
 
 
-def detect_file_encoding(file_path: Path, sample_size: int = 65536) -> str:
-    """
-    Full automatic encoding detection:
-    1. BOM signatures (utf-8-sig, utf-16-le, utf-16-be)
-    2. Fast-path for valid UTF-8
-    3. Universal charset-normalizer detector
-    4. Fallback for corrupted data
-    """
-    with file_path.open("rb") as f:
-        raw = f.read(sample_size)
-
-    if not raw:
-        return "utf-8"
-
-    # 1. Check BOM signatures (critical for Excel exports)
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return "utf-8-sig"
-    if raw.startswith(b"\xff\xfe"):
-        return "utf-16-le"
-    if raw.startswith(b"\xfe\xff"):
-        return "utf-16-be"
-
-    # 2. Check strict UTF-8
-    try:
-        raw.decode("utf-8")
-        return "utf-8"
-    except UnicodeDecodeError:
-        pass
-
-    # 3. Universal statistical detection
-    try:
-        import charset_normalizer
-        matches = charset_normalizer.from_bytes(raw)
-        best = matches.best()
-        if best and best.encoding:
-            enc = best.encoding.lower()
-            # mac_cyrillic is a common false-positive artifact of charset-normalizer on Cyrillic text:
-            # in real-world systems (Excel, 1C) it is always Windows-1251 (CP1251)
-            if "mac" in enc and "cyrillic" in enc:
-                return "cp1251"
-            try:
-                return codecs.lookup(enc).name
-            except Exception:
-                return enc
-    except Exception:
-        pass
-
-    # 4. Fallback when the file is heavily corrupted
-    try:
-        raw.decode("cp1251")
-        return "cp1251"
-    except UnicodeDecodeError:
-        pass
-
-    raise ValueError(
-        f"Failed to automatically detect encoding for file '{file_path.name}'. "
-        "Please select the encoding manually when uploading the dataset."
-    )
-
-
-
 def save_dataset(
-        user_id: str,
-        file: UploadFile,
-        custom_name: str | None = None,
-        delimiter: str | None = None,
-        encoding: str | None = None,
-        sheet_name: str | None = None,
+    user_id: str,
+    file: UploadFile,
+    custom_name: str | None = None,
+    delimiter: str | None = None,
+    encoding: str | None = None,
+    sheet_name: str | None = None,
 ) -> dict:
     dataset_id = str(uuid.uuid4())
 
@@ -147,16 +62,17 @@ def save_dataset(
     ext = Path(original_filename).suffix.lower() or ".csv"
 
     # Take the user-provided dataset name and sanitize invalid characters
-    raw_name = custom_name.strip() if custom_name and custom_name.strip() else Path(original_filename).stem
+    raw_name = (
+        custom_name.strip()
+        if custom_name and custom_name.strip()
+        else Path(original_filename).stem
+    )
     clean_name = re.sub(r'[\\/*?:"<>|]', "_", raw_name).strip() or "dataset"
     file_name = f"{clean_name}{ext}"
 
     # Get paths to the data file and metadata file via helpers
-    data_path = _data_file(user_id, dataset_id, file_name)
-    meta_path = _meta_file(user_id, dataset_id)
-
-    # Determine the file format
-    file_format = "excel" if ext in [".xlsx", ".xls"] else ("tsv" if ext == ".tsv" else "csv")
+    data_path = _data_file_path(user_id, dataset_id, file_name)
+    meta_path = _meta_file_path(user_id, dataset_id)
 
     try:
         dataset_dir.mkdir(parents=True, exist_ok=True)
@@ -165,60 +81,28 @@ def save_dataset(
         with data_path.open("wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
 
-        if file_format == "excel":
-            delimiter = None
-            encoding = None
-            with pd.ExcelFile(data_path) as excel_file:
-                available_sheets = excel_file.sheet_names
-                if not available_sheets:
-                    raise ValueError("Excel workbook contains no sheets")
-
-                if not sheet_name or sheet_name not in available_sheets:
-                    selected_sheet: str | int = available_sheets[0]
-                    sheet_name = str(selected_sheet)
-                else:
-                    selected_sheet = sheet_name
-
-                # Read a 100-row sample to capture columns and types
-                df_sample = pd.read_excel(excel_file, sheet_name=selected_sheet, nrows=100)
-        else:
-            sheet_name = None
-
-            if not encoding or encoding == "auto":
-                # Auto-detect the data source encoding
-                encoding = detect_file_encoding(data_path)
-
-            if not delimiter or delimiter == "auto":
-                # Auto-detect the delimiter using Python's CSV sniffer
-                try:
-                    with data_path.open("r", encoding=encoding, errors="ignore") as f:
-                        sample = "".join([f.readline() for _ in range(5)])
-                        sniffed = csv.Sniffer().sniff(sample, delimiters=",;\t| ")
-                        delimiter = sniffed.delimiter
-                except Exception:
-                    delimiter = ","
-
-            df_sample = pd.read_csv(data_path, sep=delimiter, encoding=encoding, nrows=100)
+        dataset = dataset_registry.open(
+            path=data_path,
+            delimiter=delimiter,
+            encoding=encoding,
+            sheet_name=sheet_name,
+        )
+        # Compute options, columns, and types once on save
+        resolved_options, fields, field_types = dataset.inspect(sample_rows=100)
     except Exception as error:
         shutil.rmtree(dataset_dir, ignore_errors=True)
         raise ValueError(f"Failed to read file structure: {error}") from error
 
-    # Compute columns and types once on save
-    fields = [str(col) for col in df_sample.columns]
-    field_types = {
-        str(field): _infer_field_type(df_sample[field])
-        for field in df_sample.columns
-    }
-
     # Dataset schema metadata
     meta = {
+        "delimiter": None,
+        "encoding": None,
+        "sheetName": None,
+        **resolved_options,
         "datasetId": dataset_id,
         "userId": user_id,
         "name": file_name,
-        "format": file_format,
-        "delimiter": delimiter,
-        "encoding": encoding,
-        "sheetName": sheet_name,
+        "format": dataset.format_name,
         "fields": fields,
         "fieldTypes": field_types,
         "size": data_path.stat().st_size,
@@ -265,43 +149,34 @@ def get_dataset_path(user_id: str, dataset_id: str) -> Path | None:
 
 
 def get_dataset_preview(
-        user_id: str,
-        dataset_id: str,
-        limit: int = 10000,
+    user_id: str,
+    dataset_id: str,
+    limit: int = 10000,
 ) -> dict | None:
-
+    meta = get_dataset_meta(user_id, dataset_id)
     path = get_dataset_path(user_id, dataset_id)
-    if not path:
-        return None
 
-    meta = get_dataset_meta(user_id, dataset_id) or {}
-    file_format = meta.get("format")
+    dataset_cls = dataset_registry.resolve(
+        format_name=(meta or {}).get("format"),
+        filename=path or (meta or {}).get("name"),
+    )
+    if dataset_cls.is_file_based and not path:
+        return None
+    if not dataset_cls.is_file_based and not meta:
+        return None
 
     safe_limit = min(limit, 10000)
     try:
-        if file_format == "excel":
-            sheet_name = meta.get("sheetName")
-            with pd.ExcelFile(path) as excel_file:
-                target_sheet: str | int = (
-                    sheet_name
-                    if isinstance(sheet_name, str) and sheet_name in excel_file.sheet_names
-                    else 0
-                )
-                dataframe = pd.read_excel(excel_file, sheet_name=target_sheet, nrows=safe_limit)
-        else:
-            delimiter = meta.get("delimiter")
-            encoding = meta.get("encoding")
-            if delimiter:
-                dataframe = pd.read_csv(path, sep=delimiter, encoding=encoding, nrows=safe_limit)
-            else:
-                dataframe = pd.read_csv(path, encoding=encoding, nrows=safe_limit)
+        dataset = dataset_registry.open(path=path, meta=meta)
+        dataframe = dataset.read_dataframe(nrows=safe_limit)
     except Exception as error:
         raise ValueError(f"Failed to read dataset: {error}") from error
 
     # Read columns and types from meta.json
-    fields = meta.get("fields") or [str(col) for col in dataframe.columns]
-    field_types = meta.get("fieldTypes") or {
-        str(field): _infer_field_type(dataframe[field])
+    meta_dict = meta or {}
+    fields = meta_dict.get("fields") or [str(col) for col in dataframe.columns]
+    field_types = meta_dict.get("fieldTypes") or {
+        str(field): infer_field_type(dataframe[field])
         for field in dataframe.columns
     }
     return {
@@ -327,13 +202,4 @@ def delete_dataset(user_id: str, dataset_id: str) -> bool:
 
 
 def inspect_excel_sheets(file: UploadFile) -> list[str]:
-    ext = Path(file.filename or "").suffix.lower()
-    if ext not in [".xlsx", ".xls"]:
-        raise ValueError("File is not an Excel workbook (.xlsx, .xls)")
-    try:
-        excel = pd.ExcelFile(file.file)
-        sheets = excel.sheet_names
-        file.file.seek(0)  # Reset file pointer to the beginning
-        return [str(sheet) for sheet in sheets]
-    except Exception as error:
-        raise ValueError(f"Failed to read Excel structure: {error}") from error
+    return ExcelDataset.inspect_sheets(file.file, file.filename)

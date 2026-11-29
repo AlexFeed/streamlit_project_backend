@@ -420,5 +420,122 @@ class PreviewRuntimeServiceTests(unittest.TestCase):
         self.assertIsNone(runtime.process)
 
 
+class PreviewRenderTests(unittest.TestCase):
+    def test_preview_render_loads_excel_without_explicit_format_and_cp1251_csv(self):
+        import io
+
+        import pandas as pd
+        from fastapi import UploadFile
+        from streamlit.testing.v1 import AppTest
+
+        preview_script = (
+            Path(__file__).resolve().parents[1]
+            / "app"
+            / "services"
+            / "renderers"
+            / "preview_render.py"
+        )
+
+        excel_buffer = io.BytesIO()
+        with pd.ExcelWriter(excel_buffer, engine="openpyxl") as writer:
+            pd.DataFrame({"amount": [1]}).to_excel(
+                writer,
+                sheet_name="Ignored",
+                index=False,
+            )
+            pd.DataFrame({"amount": [15, 25]}).to_excel(
+                writer,
+                sheet_name="TargetSheet",
+                index=False,
+            )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            datasets_dir = Path(temp_dir)
+            with patch.object(dataset_service, "DATASETS_DIR", datasets_dir):
+                excel_meta = dataset_service.save_dataset(
+                    user_id="user-1",
+                    file=UploadFile(
+                        filename="report.xlsx",
+                        file=io.BytesIO(excel_buffer.getvalue()),
+                    ),
+                    sheet_name="TargetSheet",
+                )
+                csv_meta = dataset_service.save_dataset(
+                    user_id="user-1",
+                    file=UploadFile(
+                        filename="sales_ru.csv",
+                        file=io.BytesIO(
+                            "город;продажи\nМосква;120\nКазань;80\n".encode("cp1251")
+                        ),
+                    ),
+                    encoding="cp1251",
+                )
+
+                # Omit `format` on the Excel source to ensure preview_render resolves by file extension.
+                schema = {
+                    "version": 2,
+                    "dashboard": {"title": "Live Preview Test", "grid": {"columns": 12}},
+                    "dataSources": [
+                        {
+                            "type": "backend_dataset",
+                            "datasetId": excel_meta["datasetId"],
+                            "name": excel_meta["name"],
+                            "sheetName": "TargetSheet",
+                            "fields": ["amount"],
+                        },
+                        {
+                            "type": "backend_dataset",
+                            "datasetId": csv_meta["datasetId"],
+                            "name": csv_meta["name"],
+                            "format": "csv",
+                            "delimiter": ";",
+                            "encoding": "cp1251",
+                            "fields": ["город", "продажи"],
+                        },
+                    ],
+                    "filters": [],
+                    "views": [
+                        {
+                            "id": "metric-excel",
+                            "type": "metric",
+                            "datasetId": excel_meta["datasetId"],
+                            "order": 1,
+                            "layout": {"width": 6, "height": 120},
+                            "title": "Excel total",
+                            "field": "amount",
+                            "aggregation": "sum",
+                        },
+                        {
+                            "id": "metric-csv",
+                            "type": "metric",
+                            "datasetId": csv_meta["datasetId"],
+                            "order": 2,
+                            "layout": {"width": 6, "height": 120},
+                            "title": "CSV total",
+                            "field": "продажи",
+                            "aggregation": "sum",
+                        },
+                    ],
+                }
+
+                service = PreviewService(ttl_seconds=60)
+                created = service.create_preview("user-1", schema)
+                session_payload = service.get_preview(created["sessionId"])
+
+                mock_response = MagicMock()
+                mock_response.status_code = 200
+                mock_response.json.return_value = session_payload
+
+                with patch("requests.get", return_value=mock_response) as get_mock:
+                    app = AppTest.from_file(preview_script, default_timeout=20)
+                    app.query_params["session_id"] = created["sessionId"]
+                    app.run()
+
+        get_mock.assert_called_once()
+        self.assertEqual(len(app.exception), 0)
+        self.assertEqual(len(app.error), 0)
+        self.assertEqual([metric.value for metric in app.metric], ["40", "200"])
+
+
 if __name__ == "__main__":
     unittest.main()
