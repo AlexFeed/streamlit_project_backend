@@ -280,17 +280,33 @@ class SQLDatasetTests(unittest.TestCase):
         schema = _export_schema(dataset)
 
         preview_service = PreviewService(ttl_seconds=60)
-        preview = preview_service.create_preview("user-1", schema)
-        preview_data = preview_service.get_preview(preview["sessionId"])
-        preview_source = preview_data["schema"]["dataSources"][0]
-        self.assertEqual(preview_source["format"], "csv")
-        self.assertNotIn("connectionId", preview_source)
-        snapshot_path = Path(preview_data["datasetsPaths"][dataset["datasetId"]])
-        self.assertIn("North,10", snapshot_path.read_text(encoding="utf-8"))
-        preview_service.delete_preview(preview["sessionId"], "user-1")
-        self.assertFalse(snapshot_path.exists())
+        with patch.object(
+            dataset_service,
+            "get_dataset_dataframe",
+            wraps=dataset_service.get_dataset_dataframe,
+        ) as get_dataframe_spy:
+            preview = preview_service.create_preview("user-1", schema)
+            preview_data = preview_service.get_preview(preview["sessionId"])
+            preview_source = preview_data["schema"]["dataSources"][0]
+            self.assertEqual(preview_source["format"], "csv")
+            self.assertNotIn("connectionId", preview_source)
+            snapshot_path = Path(preview_data["datasetsPaths"][dataset["datasetId"]])
+            self.assertIn("North,10", snapshot_path.read_text(encoding="utf-8"))
+            preview_service.delete_preview(preview["sessionId"], "user-1")
+            self.assertTrue(snapshot_path.exists())
 
-        archive_buffer = build_dashboard_zip("user-1", schema)
+            reopened_preview = preview_service.create_preview("user-1", schema)
+            reopened_data = preview_service.get_preview(reopened_preview["sessionId"])
+            self.assertEqual(
+                Path(reopened_data["datasetsPaths"][dataset["datasetId"]]),
+                snapshot_path,
+            )
+            self.assertEqual(get_dataframe_spy.call_count, 1)
+            preview_service.delete_preview(reopened_preview["sessionId"], "user-1")
+
+            archive_buffer = build_dashboard_zip("user-1", schema)
+            self.assertEqual(get_dataframe_spy.call_count, 2)
+
         with zipfile.ZipFile(archive_buffer) as archive:
             snapshot = archive.read(f"data/{dataset['datasetId']}.csv").decode("utf-8")
             requirements = archive.read("requirements.txt").decode("utf-8")

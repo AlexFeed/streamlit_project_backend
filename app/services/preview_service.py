@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import tempfile
@@ -20,6 +21,8 @@ class PreviewNotFoundError(ValueError):
 
 
 PREVIEW_DATA_DIR = Path("storage/previews")
+SQL_PREVIEW_CACHE_TTL_SECONDS = 300
+SQL_PREVIEW_CACHE_MAX_BYTES = 512 * 1024 * 1024
 
 
 class PreviewService:
@@ -37,6 +40,15 @@ class PreviewService:
             public_url
             or os.getenv("PREVIEW_PUBLIC_URL", "http://localhost:8501")
         ).rstrip("/")
+        self._sql_cache_ttl_seconds = max(
+            0,
+            int(
+                os.getenv(
+                    "SQL_PREVIEW_CACHE_TTL_SECONDS",
+                    str(SQL_PREVIEW_CACHE_TTL_SECONDS),
+                )
+            ),
+        )
 
     def create_preview(self, user_id: str, schema: dict) -> dict:
         validated_schema = validate_dashboard_schema(schema)
@@ -142,6 +154,108 @@ class PreviewService:
 
         return dataset_path
 
+    def _sql_snapshot_cache_path(self, user_id: str, dataset_id: str) -> Path:
+        cache_key = hashlib.sha256(
+            f"{user_id}:{dataset_id}".encode()
+        ).hexdigest()
+        return PREVIEW_DATA_DIR / "sql_cache" / f"{cache_key}.csv"
+
+    def _cleanup_sql_snapshot_cache(self, cache_dir: Path) -> None:
+        now = time.time()
+        cache_files = []
+        total_size = 0
+        for path in cache_dir.glob("*.csv"):
+            if path.name.startswith(".sql-preview-"):
+                continue
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            if now - stat.st_mtime > self._sql_cache_ttl_seconds:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    continue
+                continue
+            cache_files.append((path, stat.st_mtime, stat.st_size))
+            total_size += stat.st_size
+
+        for path, _modified_at, size in sorted(cache_files, key=lambda item: item[1]):
+            if total_size <= SQL_PREVIEW_CACHE_MAX_BYTES:
+                break
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                continue
+            total_size -= size
+
+    def _get_or_create_sql_snapshot(
+        self,
+        user_id: str,
+        dataset_id: str,
+        dataset_meta: dict,
+        session_id: str,
+        fallback_dir: Path | None,
+    ) -> tuple[Path, Path | None]:
+        cache_path = self._sql_snapshot_cache_path(user_id, dataset_id)
+        cache_dir = cache_path.parent
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        self._cleanup_sql_snapshot_cache(cache_dir)
+        try:
+            if (
+                self._sql_cache_ttl_seconds > 0
+                and cache_path.is_file()
+                and time.time() - cache_path.stat().st_mtime
+                <= self._sql_cache_ttl_seconds
+            ):
+                return cache_path, None
+        except OSError:
+            pass
+
+        dataframe = dataset_service.get_dataset_dataframe(
+            user_id,
+            dataset_id,
+            meta=dataset_meta,
+        )
+        if dataframe is None:
+            raise ValueError(f"Dataset '{dataset_id}' not found")
+
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                newline="",
+                suffix=".csv",
+                prefix=".sql-preview-",
+                dir=cache_dir,
+                delete=False,
+            ) as temporary_file:
+                temporary_path = Path(temporary_file.name)
+            dataframe.to_csv(temporary_path, index=False)
+            file_size = temporary_path.stat().st_size
+            if (
+                self._sql_cache_ttl_seconds > 0
+                and file_size <= SQL_PREVIEW_CACHE_MAX_BYTES
+            ):
+                os.replace(temporary_path, cache_path)
+                temporary_path = None
+                self._cleanup_sql_snapshot_cache(cache_dir)
+                return cache_path, None
+            snapshot_dir = fallback_dir or Path(
+                tempfile.mkdtemp(
+                    prefix=f"{session_id}-",
+                    dir=PREVIEW_DATA_DIR,
+                )
+            )
+            snapshot_path = snapshot_dir / f"{dataset_id}.csv"
+            os.replace(temporary_path, snapshot_path)
+            temporary_path = None
+            return snapshot_path, snapshot_dir
+        finally:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
     def _resolve_datasets_paths(
         self,
         user_id: str,
@@ -168,24 +282,17 @@ class PreviewService:
                     if not dataset_meta:
                         raise ValueError(f"Dataset '{ds_id}' not found")
                     if dataset_cls.format_name == "sql":
-                        if snapshot_dir is None:
-                            PREVIEW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-                            snapshot_dir = Path(
-                                tempfile.mkdtemp(
-                                    prefix=f"{session_id}-",
-                                    dir=PREVIEW_DATA_DIR,
-                                )
-                            )
-                        dataframe = dataset_service.get_dataset_dataframe(
+                        PREVIEW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+                        snapshot_path, fallback_dir = self._get_or_create_sql_snapshot(
                             user_id,
                             ds_id,
-                            meta=dataset_meta,
+                            dataset_meta,
+                            session_id,
+                            snapshot_dir,
                         )
-                        if dataframe is None:
-                            raise ValueError(f"Dataset '{ds_id}' not found")
-                        snapshot_name = f"{ds_id}.csv"
-                        snapshot_path = snapshot_dir / snapshot_name
-                        dataframe.to_csv(snapshot_path, index=False)
+                        if fallback_dir is not None:
+                            snapshot_dir = fallback_dir
+                        snapshot_name = snapshot_path.name
                         datasets_paths[ds_id] = str(snapshot_path.resolve())
                         ds.update({"format": "csv", "name": snapshot_name})
                         ds.pop("connectionId", None)

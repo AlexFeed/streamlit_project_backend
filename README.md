@@ -580,7 +580,9 @@ uploaded file. The editor preview reads up to `10000` sample rows; the Streamlit
 preview reads the full table. Generated ZIPs contain a CSV snapshot of the
 selected table and never contain connection credentials.
 The table list is cached in server memory for 5 minutes, and small previews for
-30 seconds. Full tables and CSV snapshot files are not included in this cache.
+30 seconds. Full tables are not cached in memory. A Streamlit preview snapshot
+is temporarily cached on disk for up to 5 minutes (up to 512 MiB total) and
+reused when the preview is reopened. ZIP export always reads the table again.
 
 Before adding a table, the editor can check access and retrieve up to 100 rows
 with `POST /datasets/sql/connections/{connectionId}/preview` using the same
