@@ -1,4 +1,6 @@
 import os
+import shutil
+import tempfile
 import time
 import uuid
 from datetime import UTC, datetime
@@ -10,10 +12,14 @@ from urllib.parse import urlencode
 from app.domain.datasets import dataset_registry
 from app.schemas.dashboard import validate_dashboard_schema
 from app.services.dataset_service import get_dataset_meta, get_dataset_path
+from app.services import dataset_service
 
 
 class PreviewNotFoundError(ValueError):
     """Raised when a preview session does not exist or has expired."""
+
+
+PREVIEW_DATA_DIR = Path("storage/previews")
 
 
 class PreviewService:
@@ -34,8 +40,12 @@ class PreviewService:
 
     def create_preview(self, user_id: str, schema: dict) -> dict:
         validated_schema = validate_dashboard_schema(schema)
-        datasets_paths = self._resolve_datasets_paths(user_id, validated_schema)
         session_id = str(uuid.uuid4())
+        datasets_paths, snapshot_dir = self._resolve_datasets_paths(
+            user_id,
+            validated_schema,
+            session_id,
+        )
         now = datetime.now(UTC).isoformat()
 
         with self._lock:
@@ -44,6 +54,7 @@ class PreviewService:
                 "userId": user_id,
                 "schema": validated_schema,
                 "datasetsPaths": datasets_paths,
+                "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
                 "createdAt": now,
                 "updatedAt": now,
                 "revision": 1,
@@ -63,15 +74,23 @@ class PreviewService:
         with self._lock:
             self._cleanup_expired()
             session = self._get_owned_session(session_id, user_id)
-            datasets_paths = self._resolve_datasets_paths(user_id, validated_schema)
+            datasets_paths, snapshot_dir = self._resolve_datasets_paths(
+                user_id,
+                validated_schema,
+                session_id,
+            )
+            previous_snapshot_dir = session.get("snapshotDir")
 
             session.update({
                 "schema": validated_schema,
                 "datasetsPaths": datasets_paths,
+                "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
                 "updatedAt": datetime.now(UTC).isoformat(),
                 "revision": session["revision"] + 1,
                 "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
             })
+            if previous_snapshot_dir:
+                shutil.rmtree(previous_snapshot_dir, ignore_errors=True)
 
         return self._build_client_response(session_id)
 
@@ -96,8 +115,11 @@ class PreviewService:
         with self._lock:
             self._cleanup_expired()
             self._get_owned_session(session_id, user_id)
+            snapshot_dir = self._sessions[session_id].get("snapshotDir")
             del self._sessions[session_id]
 
+        if snapshot_dir:
+            shutil.rmtree(snapshot_dir, ignore_errors=True)
         return {"deleted": True}
 
     def _get_owned_session(self, session_id: str, user_id: str) -> dict:
@@ -124,29 +146,60 @@ class PreviewService:
         self,
         user_id: str,
         validated_schema: dict,
-    ) -> dict[str, str]:
+        session_id: str,
+    ) -> tuple[dict[str, str], Path | None]:
         data_sources = validated_schema.get("dataSources") or []
         if not data_sources:
             raise ValueError("dataSources are required")
 
         datasets_paths: dict[str, str] = {}
-        for ds in data_sources:
-            ds_id = ds.get("datasetId")
-            if not ds_id:
-                raise ValueError("datasetId is required for each dataSource")
-            dataset_meta = get_dataset_meta(user_id, ds_id)
-            dataset_cls = dataset_registry.resolve(
-                format_name=(dataset_meta or {}).get("format") or ds.get("format"),
-                filename=(dataset_meta or {}).get("name") or ds.get("name"),
-            )
-            if not dataset_cls.is_file_based:
-                if not dataset_meta:
-                    raise ValueError(f"Dataset '{ds_id}' not found")
-                continue
-            path = self._get_dataset_path_or_raise(user_id, ds_id)
-            datasets_paths[ds_id] = str(path.resolve())
+        snapshot_dir = None
+        try:
+            for ds in data_sources:
+                ds_id = ds.get("datasetId")
+                if not ds_id:
+                    raise ValueError("datasetId is required for each dataSource")
+                dataset_meta = get_dataset_meta(user_id, ds_id)
+                dataset_cls = dataset_registry.resolve(
+                    format_name=(dataset_meta or {}).get("format") or ds.get("format"),
+                    filename=(dataset_meta or {}).get("name") or ds.get("name"),
+                )
+                if not dataset_cls.is_file_based:
+                    if not dataset_meta:
+                        raise ValueError(f"Dataset '{ds_id}' not found")
+                    if dataset_cls.format_name == "sql":
+                        if snapshot_dir is None:
+                            PREVIEW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+                            snapshot_dir = Path(
+                                tempfile.mkdtemp(
+                                    prefix=f"{session_id}-",
+                                    dir=PREVIEW_DATA_DIR,
+                                )
+                            )
+                        dataframe = dataset_service.get_dataset_dataframe(
+                            user_id,
+                            ds_id,
+                            meta=dataset_meta,
+                        )
+                        if dataframe is None:
+                            raise ValueError(f"Dataset '{ds_id}' not found")
+                        snapshot_name = f"{ds_id}.csv"
+                        snapshot_path = snapshot_dir / snapshot_name
+                        dataframe.to_csv(snapshot_path, index=False)
+                        datasets_paths[ds_id] = str(snapshot_path.resolve())
+                        ds.update({"format": "csv", "name": snapshot_name})
+                        ds.pop("connectionId", None)
+                        ds.pop("schema", None)
+                        ds.pop("table", None)
+                    continue
+                path = self._get_dataset_path_or_raise(user_id, ds_id)
+                datasets_paths[ds_id] = str(path.resolve())
 
-        return datasets_paths
+            return datasets_paths, snapshot_dir
+        except Exception:
+            if snapshot_dir:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
+            raise
 
     def _cleanup_expired(self) -> None:
         now = time.monotonic()
@@ -157,7 +210,10 @@ class PreviewService:
         ]
 
         for session_id in expired_ids:
-            del self._sessions[session_id]
+            session = self._sessions.pop(session_id)
+            snapshot_dir = session.get("snapshotDir")
+            if snapshot_dir:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
 
     def _build_client_response(self, session_id: str) -> dict:
         session = self._sessions[session_id]

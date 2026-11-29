@@ -4,6 +4,7 @@ from typing import Any
 from app.domain.datasets.base_dataset import BaseDataset
 from app.domain.datasets.delimited_dataset import CsvDataset, TsvDataset
 from app.domain.datasets.excel_dataset import ExcelDataset
+from app.domain.datasets.sql_dataset import SQLDataset
 
 
 class DatasetRegistry:
@@ -79,3 +80,4 @@ dataset_registry = DatasetRegistry()
 dataset_registry.register(CsvDataset)
 dataset_registry.register(TsvDataset)
 dataset_registry.register(ExcelDataset)
+dataset_registry.register(SQLDataset)

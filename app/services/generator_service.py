@@ -169,7 +169,7 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
         raise ValueError("dataSources are required")
 
     used_names: set[str] = set()
-    dataset_files: list[tuple[Path, str]] = []
+    dataset_files: list[tuple[Path | None, str, str | None]] = []
     resolved_sources: list[dict] = []
 
     for ds in data_sources:
@@ -188,7 +188,21 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
         ds_overrides = {key: value for key, value in ds.items() if value is not None}
         merged_source = {**dataset_meta, **ds_overrides}
 
-        if dataset_cls.is_file_based:
+        if dataset_cls.format_name == "sql":
+            dataframe = dataset_service.get_dataset_dataframe(user_id, dataset_id)
+            if dataframe is None:
+                raise DatasetNotFoundError("Dataset not found")
+            source_name = f"{dataset_id}.csv"
+            if source_name in used_names:
+                source_name = f"{dataset_id}_{source_name}"
+            used_names.add(source_name)
+            dataset_files.append((None, source_name, dataframe.to_csv(index=False)))
+            merged_source = {
+                **merged_source,
+                "format": "csv",
+                "name": source_name,
+            }
+        elif dataset_cls.is_file_based:
             dataset_path = dataset_service.get_dataset_path(user_id, dataset_id)
             if not dataset_path:
                 raise DatasetNotFoundError("Dataset not found")
@@ -197,7 +211,7 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
             if source_name in used_names:
                 source_name = f"{dataset_id}_{source_name}"
             used_names.add(source_name)
-            dataset_files.append((dataset_path, source_name))
+            dataset_files.append((dataset_path, source_name, None))
         else:
             source_name = dataset_meta.get("name") or ds.get("name")
 
@@ -205,7 +219,9 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
             {
                 **merged_source,
                 "name": source_name,
-                "format": dataset_cls.format_name,
+                "format": (
+                    "csv" if dataset_cls.format_name == "sql" else dataset_cls.format_name
+                ),
             }
         )
 
@@ -214,8 +230,11 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
         zip_file.writestr("app.py", code)
-        for dataset_path, file_name in dataset_files:
-            zip_file.write(dataset_path, f"data/{file_name}")
+        for dataset_path, file_name, dataset_content in dataset_files:
+            if dataset_content is not None:
+                zip_file.writestr(f"data/{file_name}", dataset_content)
+            elif dataset_path is not None:
+                zip_file.write(dataset_path, f"data/{file_name}")
         zip_file.writestr("requirements.txt", _build_requirements_txt(resolved_sources))
         zip_file.writestr("README.md", EXPORT_README_MD)
         zip_file.writestr("run_local.bat", EXPORT_RUN_LOCAL_BAT)

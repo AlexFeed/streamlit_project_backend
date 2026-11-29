@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pandas as pd
 from fastapi import UploadFile
 
 from app.domain.datasets import (
@@ -12,6 +13,7 @@ from app.domain.datasets import (
     dataset_registry,
     infer_field_type,
 )
+from app.services import sql_connection_service
 from app.utils.path_utils import is_safe_path_segment, resolve_user_item_dir
 
 # Upload a dataset to the backend and extract metadata (column names)
@@ -156,21 +158,22 @@ def get_dataset_preview(
     meta = get_dataset_meta(user_id, dataset_id)
     path = get_dataset_path(user_id, dataset_id)
 
-    dataset_cls = dataset_registry.resolve(
-        format_name=(meta or {}).get("format"),
-        filename=path or (meta or {}).get("name"),
-    )
-    if dataset_cls.is_file_based and not path:
-        return None
-    if not dataset_cls.is_file_based and not meta:
-        return None
-
     safe_limit = min(limit, 10000)
     try:
-        dataset = dataset_registry.open(path=path, meta=meta)
-        dataframe = dataset.read_dataframe(nrows=safe_limit)
+        dataframe = get_dataset_dataframe(
+            user_id,
+            dataset_id,
+            nrows=safe_limit,
+            meta=meta,
+            path=path,
+        )
+    except sql_connection_service.SQLCredentialsConfigurationError:
+        raise
     except Exception as error:
         raise ValueError(f"Failed to read dataset: {error}") from error
+
+    if dataframe is None:
+        return None
 
     # Read columns and types from meta.json
     meta_dict = meta or {}
@@ -191,13 +194,117 @@ def get_dataset_preview(
     }
 
 
+def get_dataset_dataframe(
+    user_id: str,
+    dataset_id: str,
+    nrows: int | None = None,
+    *,
+    meta: dict | None = None,
+    path: Path | None = None,
+) -> pd.DataFrame | None:
+    meta = meta or get_dataset_meta(user_id, dataset_id)
+    path = path or get_dataset_path(user_id, dataset_id)
+    if meta is None:
+        if path is None:
+            return None
+        meta = {}
+    dataset_cls = dataset_registry.resolve(
+        format_name=meta.get("format"),
+        filename=path or meta.get("name"),
+    )
+    if dataset_cls.is_file_based and not path:
+        return None
+
+    options = {}
+    if meta.get("format") == "sql":
+        options["user_id"] = user_id
+        options["connection_id"] = meta.get("connectionId")
+    dataset = dataset_registry.open(path=path, meta={**meta, **options})
+    return dataset.read_dataframe(nrows=nrows)
+
+
+def create_sql_dataset(
+    user_id: str,
+    connection_id: str,
+    schema: str | None,
+    table: str,
+) -> dict:
+    connection = sql_connection_service.get_connection(user_id, connection_id)
+    if connection is None:
+        raise ValueError("SQL connection not found")
+    dataframe = sql_connection_service.read_connection_table(
+        user_id,
+        connection_id,
+        schema,
+        table,
+        100,
+    )
+    fields = [str(column) for column in dataframe.columns]
+    field_types = {
+        str(field): infer_field_type(dataframe[field])
+        for field in dataframe.columns
+    }
+    dataset_id = str(uuid.uuid4())
+    dataset_dir = _dataset_dir(user_id, dataset_id)
+    dataset_dir.mkdir(parents=True, exist_ok=False)
+    meta = {
+        "datasetId": dataset_id,
+        "userId": user_id,
+        "name": table,
+        "format": "sql",
+        "connectionId": connection_id,
+        "schema": schema,
+        "table": table,
+        "fields": fields,
+        "fieldTypes": field_types,
+        "size": 0,
+        "createdAt": _now(),
+    }
+    try:
+        _meta_file_path(user_id, dataset_id).write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        shutil.rmtree(dataset_dir, ignore_errors=True)
+        raise
+    return meta
+
+
+def _connection_has_datasets(user_id: str, connection_id: str) -> bool:
+    user_dir = DATASETS_DIR / user_id
+    if user_dir.is_dir():
+        for meta_path in user_dir.glob("*/meta.json"):
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if (
+                meta.get("format") == "sql"
+                and meta.get("connectionId") == connection_id
+            ):
+                return True
+    return False
+
+
+def delete_sql_connection(user_id: str, connection_id: str) -> bool:
+    if _connection_has_datasets(user_id, connection_id):
+        raise ValueError("SQL connection is still used by a dataset")
+    return sql_connection_service.delete_connection(user_id, connection_id)
+
+
 def delete_dataset(user_id: str, dataset_id: str) -> bool:
     dataset_dir = _resolve_dataset_dir(user_id, dataset_id)
 
     if dataset_dir is None or not dataset_dir.exists():
         return False
 
+    meta = get_dataset_meta(user_id, dataset_id)
     shutil.rmtree(dataset_dir)
+    if meta and meta.get("format") == "sql":
+        connection_id = meta.get("connectionId")
+        if connection_id and not _connection_has_datasets(user_id, connection_id):
+            sql_connection_service.delete_connection(user_id, connection_id)
     return True
 
 

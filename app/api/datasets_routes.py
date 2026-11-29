@@ -1,10 +1,118 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.services import auth_service, dataset_service
+from app.services import auth_service, dataset_service, sql_connection_service
 
 router = APIRouter(prefix="/datasets")
+
+
+class SQLTableSelection(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    schema_name: str | None = Field(default=None, alias="schema")
+    table: str = Field(min_length=1, max_length=256)
+
+
+@router.post("/sql/connections")
+async def create_sql_connection(
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+    dialect: Annotated[str, Form()],
+    name: Annotated[str, Form(min_length=1, max_length=100)],
+    host: Annotated[str | None, Form()] = None,
+    port: Annotated[str | None, Form()] = None,
+    database: Annotated[str | None, Form()] = None,
+    username: Annotated[str | None, Form()] = None,
+    password: Annotated[str | None, Form()] = None,
+    database_file: Annotated[UploadFile | None, File()] = None,
+):
+    config = {
+        "dialect": dialect,
+        "host": host,
+        "port": port,
+        "database": database,
+        "username": username,
+        "password": password,
+    }
+    try:
+        return sql_connection_service.create_connection(
+            user_id=current_user.id,
+            name=name,
+            config=config,
+            sqlite_file=database_file.file if database_file else None,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except sql_connection_service.SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@router.get("/sql/connections/{connection_id}/tables")
+async def get_sql_connection_tables(
+    connection_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+):
+    try:
+        if sql_connection_service.get_connection(current_user.id, connection_id) is None:
+            raise HTTPException(status_code=404, detail="SQL connection not found")
+        return {
+            "tables": sql_connection_service.list_tables(
+                current_user.id,
+                connection_id,
+            )
+        }
+    except sql_connection_service.SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/sql/connections/{connection_id}/datasets")
+async def create_sql_dataset(
+    connection_id: str,
+    payload: SQLTableSelection,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+):
+    try:
+        return dataset_service.create_sql_dataset(
+            current_user.id,
+            connection_id,
+            payload.schema_name,
+            payload.table,
+        )
+    except ValueError as error:
+        status_code = 404 if "not found" in str(error).lower() else 400
+        raise HTTPException(status_code=status_code, detail=str(error)) from error
+    except sql_connection_service.SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@router.delete("/sql/connections/{connection_id}")
+async def delete_sql_connection(
+    connection_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+):
+    try:
+        deleted = dataset_service.delete_sql_connection(current_user.id, connection_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    if not deleted:
+        raise HTTPException(status_code=404, detail="SQL connection not found")
+    return {"deleted": True}
+
 
 # CRUD REQUESTS FOR WORKING WITH DATASETS
 @router.post("/upload")
@@ -62,6 +170,8 @@ async def get_dataset_preview(
             dataset_id,
             limit,
         )
+    except sql_connection_service.SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 

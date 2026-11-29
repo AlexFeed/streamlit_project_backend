@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.schemas.dashboard import DashboardSchemaPayload
 from app.services import auth_service
 from app.services.preview_service import PreviewNotFoundError, preview_service
+from app.services.sql_connection_service import SQLCredentialsConfigurationError
 
 router = APIRouter(prefix="/preview")
 
@@ -24,6 +25,8 @@ def create_preview(
             user_id=current_user.id,
             schema=payload.dashboard_schema.model_dump(by_alias=True),
         )
+    except SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -43,6 +46,8 @@ def update_preview(
             user_id=current_user.id,
             schema=payload.dashboard_schema.model_dump(by_alias=True),
         )
+    except SQLCredentialsConfigurationError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
     except PermissionError as error:
         raise HTTPException(status_code=403, detail=str(error)) from error
     except PreviewNotFoundError as error:

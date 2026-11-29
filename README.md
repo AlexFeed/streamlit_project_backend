@@ -15,7 +15,7 @@ A **FastAPI**-based backend service for the [`streamlit_project`](https://github
 ## 📌 Key Features
 
 1. **Authentication & Accounts:** user registration (with an optional `name` field), **JWT (OAuth2 Bearer)** login with **Argon2** password hashing, and password updates (`PUT /auth/password`).
-2. **Dataset Handling:** upload `.csv`, `.tsv`, `.xlsx`, and `.xls` files with delimiter selection, automatic detection and selection of character encoding (`encoding`), Excel sheet selection, and automatic column type inference (`number`, `datetime`, `boolean`, `string`).
+2. **Dataset Handling:** upload `.csv`, `.tsv`, `.xlsx`, and `.xls` files, or connect PostgreSQL/SQLite tables through SQLAlchemy; column types are inferred automatically (`number`, `datetime`, `boolean`, `string`).
 3. **Editor Canvas Data:** fast row sampling (`GET /datasets/{id}/preview`, up to `10000` rows) for rendering charts, tables, and KPI metrics directly in the browser with **Recharts**.
 4. **Dashboard Schema Validation:** strict **Dashboard Schema v2** validation via **Pydantic v2** — multi-page dashboards (`pages`), multiple datasets per project (`dataSources`), a 12-column grid, and 13 component types.
 5. **Project Code Export:** generates a standalone Streamlit application packaged as a ZIP archive (`app.py`, `data/*`, `requirements.txt`, `README.md`, `run_local.bat`, `run_local.sh`).
@@ -35,6 +35,25 @@ The prebuilt backend Docker image (`ghcr.io/alexfeed/streamlit_project_backend:l
 **What the backend container does in `docker-compose.yml`:**
 * exposes port `8000` (FastAPI REST API and Swagger UI) and port `8501` (Streamlit preview server);
 * persists accounts, projects, and uploaded files in the shared `/app/storage` Docker volume.
+
+To enable SQL connections, provide a persistent Fernet key as
+`SQL_CREDENTIALS_ENCRYPTION_KEY` to the backend container. Generate one with:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+For Docker Compose, create a `.env` file next to `docker-compose.yml` and add
+the generated value:
+
+```env
+SQL_CREDENTIALS_ENCRYPTION_KEY=paste-the-generated-key-here
+```
+
+Compose loads this file automatically. Do not commit it or share the key.
+Keep the key private and unchanged while SQL connection records exist. Without
+it, SQL connection creation and usage return `503`; file-based datasets continue
+to work.
 
 If you need to debug or build the image locally, use [`Dockerfile`](Dockerfile):
 ```bash
@@ -190,10 +209,15 @@ Passwords are hashed with **Argon2** (`pwdlib[argon2]`) using constant-time veri
 storage/datasets/<userId>/<datasetId>/
   <name>.<ext>
   meta.json
+
+storage/sql_connections/<userId>/<connectionId>/
+  connection.json
+  database.sqlite  # SQLite sources only
 ```
 
 * `<name>.<ext>` — uploaded data file (saved under the dataset's name).
 * `meta.json` — dataset metadata: `datasetId`, `userId`, file name (`name`), `format`, `delimiter`, `encoding`, workbook sheet (`sheetName`), column list (`fields`), column types (`fieldTypes`), size in bytes (`size`), and `createdAt`.
+* SQL connection settings are encrypted in `connection.json`; credentials are never returned to the frontend or embedded into saved projects or generated ZIPs. SQLite database uploads are limited to 100 MiB. SQLite and PostgreSQL connections are read-only.
 
 #### Projects
 
@@ -315,6 +339,10 @@ All protected endpoints require an `Authorization: Bearer <token>` header (missi
 | `GET` | `/auth/me` | `Bearer` | Get current user profile |
 | `PUT` | `/auth/password` | `Bearer` | Change password |
 | `POST` | `/datasets/upload` | `Bearer` | Upload CSV/TSV/Excel and save metadata |
+| `POST` | `/datasets/sql/connections` | `Bearer` | Test and save a PostgreSQL connection or uploaded SQLite database |
+| `GET` | `/datasets/sql/connections/{connectionId}/tables` | `Bearer` | List tables accessible to the connection owner |
+| `POST` | `/datasets/sql/connections/{connectionId}/datasets` | `Bearer` | Add a selected SQL table as a dataset |
+| `DELETE` | `/datasets/sql/connections/{connectionId}` | `Bearer` | Delete an unused SQL connection |
 | `GET` | `/datasets/{datasetId}` | `Bearer` | Get dataset metadata |
 | `GET` | `/datasets/{datasetId}/preview` | `Bearer` | Sample rows (up to `10000`) for Recharts canvas |
 | `DELETE` | `/datasets/{datasetId}` | `Bearer` | Delete dataset |
@@ -525,6 +553,29 @@ Returns a bounded row sample and automatically inferred column types (`number`, 
 ```
 
 * **Possible errors:** `400` (file parsing error), `404` (`{"detail": "Dataset not found"}`).
+
+---
+
+#### 🔹 SQL data sources *(Auth: Bearer)*
+
+Create a connection with `multipart/form-data` at `POST /datasets/sql/connections`.
+Use `dialect=postgresql` with `name`, `host`, `port`, `database`, `username`, and
+`password`, or `dialect=sqlite` with `name` and `database_file` (SQLite file,
+maximum 100 MiB). The backend tests the connection and returns the available
+tables plus an opaque `connectionId`; credentials are encrypted at rest with
+`SQL_CREDENTIALS_ENCRYPTION_KEY`.
+
+Add a selected table with
+`POST /datasets/sql/connections/{connectionId}/datasets` and JSON
+`{"schema": "public", "table": "sales"}` (`schema` may be omitted for SQLite).
+The result is a normal dataset and can be selected in the editor like an
+uploaded file. The editor preview reads up to `10000` sample rows; the Streamlit
+preview reads the full table. Generated ZIPs contain a CSV snapshot of the
+selected table and never contain connection credentials.
+
+Deleting a SQL dataset also deletes its connection when no other dataset uses
+it. An unused connection can be discarded with `DELETE
+/datasets/sql/connections/{connectionId}`.
 
 ---
 
@@ -809,7 +860,7 @@ Contract summary:
 app/
 ├── api/
 │   ├── auth_routes.py            → /auth/register, /auth/token, /auth/me, /auth/password
-│   ├── datasets_routes.py        → /datasets/upload, /datasets/{id}, /datasets/{id}/preview, /datasets/inspect-sheets
+│   ├── datasets_routes.py        → file upload, SQL connections, dataset preview, dataset CRUD
 │   ├── projects_routes.py        → CRUD /projects
 │   ├── preview_routes.py         → CRUD /preview
 │   └── generate_routes.py        → POST /generate (ZIP archive builder)
@@ -818,6 +869,7 @@ app/
 │       ├── base_dataset.py       → BaseDataset & FileDataset contracts, field type inference
 │       ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, encoding auto-detection
 │       ├── excel_dataset.py      → ExcelDataset workbook reader and sheet inspection
+│       ├── sql_dataset.py        → SQLAlchemy-backed table dataset adapter
 │       └── dataset_registry.py   → DatasetRegistry format/extension resolution and export requirements
 ├── schemas/
 │   └── dashboard.py              → Pydantic v2 models & Dashboard Schema v2 validation
@@ -827,6 +879,7 @@ app/
 └── services/
     ├── auth_service.py           → JWT, Argon2 hashing, storage/users/users.json
     ├── dataset_service.py        → dataset persistence, metadata lifecycle, row sampling via DatasetRegistry
+    ├── sql_connection_service.py → SQLAlchemy connections, encrypted credentials, read-only table access
     ├── project_service.py        → project storage in storage/projects/<userId>/<projectId>
     ├── preview_service.py        → Streamlit preview session management and TTL
     ├── preview_runtime_service.py→ background Streamlit process runner (port 8501)
@@ -859,7 +912,7 @@ The project is currently in MVP stage and is primarily intended for local usage,
 ### Current Limitations
 * **File-based storage:** accounts, projects, and uploaded files are stored on disk (`storage/`, or `/app/storage` volume in Docker) without an external database or object storage.
 * **No team collaboration or advanced auth:** projects belong to individual accounts — there is no real-time collaboration, role-based access control (RBAC), `refresh_token`, or password reset yet.
-* **One dataset per component:** while a project supports multiple `dataSources`, joining tables (`JOIN`) or connecting directly to external databases and APIs is not supported yet.
+* **SQL source scope:** PostgreSQL and uploaded SQLite files are supported; additional SQLAlchemy dialects require their driver and configuration support. Joining tables (`JOIN`) and non-SQL APIs are not supported.
 * **Basic chart set & no server-side extensions:** pie charts (`pie_chart`) and custom theme builders for exported Streamlit apps are not supported yet; the **Extensions** page in the frontend is currently a showcase demo and does not inject third-party libraries into exported code.
 * **Shared Streamlit preview process:** live preview runs on a single background Streamlit process (port `8501`) with in-memory TTL sessions — well suited for individual work or small teams, but not designed for high concurrent load.
 
@@ -869,7 +922,7 @@ The project is currently in MVP stage and is primarily intended for local usage,
 * **Expanded Streamlit charts & widgets:** adding new chart types (`pie_chart`) and additional interactive widgets to the schema and code generator.
 * **Richer per-chart configuration:** expanding chart-specific properties (additional axis settings, legends, data labels, and visual styling).
 * **Full extensions & custom themes support:** server-side persistence of enabled plugins, injecting third-party libraries (charts, maps, custom components) into generated `app.py`, and custom theme configuration for exported apps.
-* **New data sources & joins:** direct connections to external databases/APIs and joining multiple datasets (`JOIN`) within a dashboard.
+* **Additional SQL dialects & joins:** support more SQLAlchemy dialects and joining multiple datasets (`JOIN`) within a dashboard.
 * **Versioning, code editor & publishing:** versioning saved dashboard schemas, built-in `app.py` preview/editing before export, and direct export or publishing of dashboards to a Git repository.
 
 ---
