@@ -1,8 +1,12 @@
 import json
 import os
 import shutil
+import tempfile
+import time
 import uuid
+from collections import OrderedDict
 from pathlib import Path
+from threading import RLock
 from typing import Any, BinaryIO
 
 from cryptography.fernet import Fernet, InvalidToken
@@ -13,8 +17,26 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.utils.path_utils import resolve_user_item_dir
 
 SQL_CONNECTIONS_DIR = Path("storage/sql_connections")
+SQL_CREDENTIALS_KEY_PATH = Path("storage/sql_credentials_encryption.key")
 SQL_TIMEOUT_SECONDS = 5
 MAX_SQLITE_UPLOAD_BYTES = 100 * 1024 * 1024
+TABLE_CACHE_TTL_SECONDS = 300
+TABLE_CACHE_MAX_ENTRIES = 256
+PREVIEW_CACHE_TTL_SECONDS = 30
+PREVIEW_CACHE_MAX_ROWS = 1000
+PREVIEW_CACHE_MAX_ENTRIES = 32
+PREVIEW_CACHE_MAX_BYTES = 16 * 1024 * 1024
+
+_cache_lock = RLock()
+_table_cache: OrderedDict[
+    tuple[str, str],
+    tuple[float, list[dict[str, str]]],
+] = OrderedDict()
+_preview_cache: OrderedDict[
+    tuple[str, str, str, str],
+    tuple[float, Any, int, bool, int],
+] = OrderedDict()
+_preview_cache_size = 0
 
 
 class SQLConnectionError(ValueError):
@@ -25,17 +47,54 @@ class SQLCredentialsConfigurationError(RuntimeError):
     pass
 
 
+def _load_or_create_encryption_key() -> bytes:
+    key_path = SQL_CREDENTIALS_KEY_PATH
+    try:
+        return key_path.read_bytes()
+    except FileNotFoundError:
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=".sql-credentials-key-",
+        dir=key_path.parent,
+    )
+    temporary_path = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as temporary_file:
+            temporary_file.write(Fernet.generate_key())
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+
+        try:
+            os.link(temporary_path, key_path)
+        except FileExistsError:
+            pass
+        return key_path.read_bytes()
+    finally:
+        temporary_path.unlink(missing_ok=True)
+
+
 def _cipher() -> Fernet:
     key = os.getenv("SQL_CREDENTIALS_ENCRYPTION_KEY")
     if not key:
-        raise SQLCredentialsConfigurationError(
-            "SQL_CREDENTIALS_ENCRYPTION_KEY must be configured to use SQL sources"
-        )
+        try:
+            key_bytes = _load_or_create_encryption_key()
+        except OSError as error:
+            raise SQLCredentialsConfigurationError(
+                "Could not load or create the persistent SQL credentials encryption key"
+            ) from error
+    else:
+        try:
+            key_bytes = key.encode("ascii")
+        except UnicodeEncodeError as error:
+            raise SQLCredentialsConfigurationError(
+                "SQL_CREDENTIALS_ENCRYPTION_KEY is invalid"
+            ) from error
     try:
-        return Fernet(key.encode("ascii"))
-    except (ValueError, UnicodeEncodeError) as error:
+        return Fernet(key_bytes.strip())
+    except ValueError as error:
         raise SQLCredentialsConfigurationError(
-            "SQL_CREDENTIALS_ENCRYPTION_KEY is invalid"
+            "The SQL credentials encryption key is invalid"
         ) from error
 
 
@@ -46,6 +105,101 @@ def _connection_dir(user_id: str, connection_id: str) -> Path | None:
 def _connection_meta_path(user_id: str, connection_id: str) -> Path | None:
     directory = _connection_dir(user_id, connection_id)
     return directory / "connection.json" if directory else None
+
+
+def _cached_tables(user_id: str, connection_id: str) -> list[dict[str, str]] | None:
+    key = (user_id, connection_id)
+    with _cache_lock:
+        cached = _table_cache.get(key)
+        if cached is None:
+            return None
+        expires_at, tables = cached
+        if expires_at <= time.monotonic():
+            del _table_cache[key]
+            return None
+        _table_cache.move_to_end(key)
+        return [dict(table) for table in tables]
+
+
+def _cache_tables(
+    user_id: str,
+    connection_id: str,
+    tables: list[dict[str, str]],
+) -> None:
+    key = (user_id, connection_id)
+    with _cache_lock:
+        _table_cache[key] = (
+            time.monotonic() + TABLE_CACHE_TTL_SECONDS,
+            [dict(table) for table in tables],
+        )
+        _table_cache.move_to_end(key)
+        while len(_table_cache) > TABLE_CACHE_MAX_ENTRIES:
+            _table_cache.popitem(last=False)
+
+
+def _remove_connection_cache(user_id: str, connection_id: str) -> None:
+    global _preview_cache_size
+    with _cache_lock:
+        _table_cache.pop((user_id, connection_id), None)
+        preview_keys = [
+            key
+            for key in _preview_cache
+            if key[0] == user_id and key[1] == connection_id
+        ]
+        for key in preview_keys:
+            cached = _preview_cache.pop(key)
+            _preview_cache_size -= cached[4]
+
+
+def _read_cached_preview(
+    key: tuple[str, str, str, str],
+    limit: int,
+):
+    global _preview_cache_size
+    with _cache_lock:
+        cached = _preview_cache.get(key)
+        if cached is None:
+            return None
+        expires_at, dataframe, cached_limit, is_complete, _size = cached
+        if expires_at <= time.monotonic():
+            del _preview_cache[key]
+            _preview_cache_size -= cached[4]
+            return None
+        if not is_complete and cached_limit < limit:
+            return None
+        _preview_cache.move_to_end(key)
+        return dataframe.head(limit).copy(deep=True)
+
+
+def _cache_preview(
+    key: tuple[str, str, str, str],
+    dataframe: Any,
+    limit: int,
+) -> None:
+    global _preview_cache_size
+    size = int(dataframe.memory_usage(index=True, deep=True).sum())
+    with _cache_lock:
+        previous = _preview_cache.pop(key, None)
+        if previous is not None:
+            _preview_cache_size -= previous[4]
+        if size > PREVIEW_CACHE_MAX_BYTES:
+            return
+
+        _preview_cache[key] = (
+            time.monotonic() + PREVIEW_CACHE_TTL_SECONDS,
+            dataframe.copy(deep=True),
+            limit,
+            len(dataframe) < limit,
+            size,
+        )
+        _preview_cache_size += size
+        _preview_cache.move_to_end(key)
+        while (
+            len(_preview_cache) > PREVIEW_CACHE_MAX_ENTRIES
+            or _preview_cache_size > PREVIEW_CACHE_MAX_BYTES
+        ):
+            _oldest = _preview_cache.popitem(last=False)
+            _preview_cache_size -= _oldest[1][4]
 
 
 def _build_engine(config: dict[str, Any]) -> Engine:
@@ -211,6 +365,7 @@ def create_connection(
         }
         meta_path = directory / "connection.json"
         meta_path.write_text(json.dumps(metadata), encoding="utf-8")
+        _cache_tables(user_id, connection_id, tables)
         return {
             "connectionId": connection_id,
             "name": metadata["name"],
@@ -250,16 +405,29 @@ def read_connection_table(
         for table in list_tables(user_id, connection_id)
     ):
         raise SQLConnectionError("Selected table is not available on this connection")
+    if limit is not None and 0 < limit <= PREVIEW_CACHE_MAX_ROWS:
+        cache_key = (user_id, connection_id, schema or "", table_name)
+        cached_preview = _read_cached_preview(cache_key, limit)
+        if cached_preview is not None:
+            return cached_preview
+        dataframe = _read_table(connection["config"], schema, table_name, limit)
+        _cache_preview(cache_key, dataframe, limit)
+        return dataframe
     return _read_table(connection["config"], schema, table_name, limit)
 
 
 def list_tables(user_id: str, connection_id: str) -> list[dict[str, str]]:
+    cached_tables = _cached_tables(user_id, connection_id)
+    if cached_tables is not None:
+        return cached_tables
     connection = get_connection(user_id, connection_id)
     if connection is None:
         raise SQLConnectionError("SQL connection not found")
     engine = _build_engine(connection["config"])
     try:
-        return _list_tables(engine)
+        tables = _list_tables(engine)
+        _cache_tables(user_id, connection_id, tables)
+        return tables
     except SQLAlchemyError as error:
         raise SQLConnectionError(
             f"Could not list SQL tables ({type(error).__name__})"
@@ -273,4 +441,5 @@ def delete_connection(user_id: str, connection_id: str) -> bool:
     if directory is None or not directory.is_dir():
         return False
     shutil.rmtree(directory)
+    _remove_connection_cache(user_id, connection_id)
     return True

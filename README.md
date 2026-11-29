@@ -36,8 +36,14 @@ The prebuilt backend Docker image (`ghcr.io/alexfeed/streamlit_project_backend:l
 * exposes port `8000` (FastAPI REST API and Swagger UI) and port `8501` (Streamlit preview server);
 * persists accounts, projects, and uploaded files in the shared `/app/storage` Docker volume.
 
-To enable SQL connections, provide a persistent Fernet key as
-`SQL_CREDENTIALS_ENCRYPTION_KEY` to the backend container. Generate one with:
+For SQL connections, the encryption key is generated automatically on first use
+and saved to `/app/storage/sql_credentials_encryption.key`. Docker Compose keeps
+`/app/storage` in a persistent volume, so the key survives container restarts.
+Do not delete this file or volume: saved database passwords cannot be decrypted
+without the key.
+
+Administrators may optionally provide their own Fernet key through
+`SQL_CREDENTIALS_ENCRYPTION_KEY`. Generate one with:
 
 ```bash
 python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
@@ -50,10 +56,10 @@ the generated value:
 SQL_CREDENTIALS_ENCRYPTION_KEY=paste-the-generated-key-here
 ```
 
-Compose loads this file automatically. Do not commit it or share the key.
-Keep the key private and unchanged while SQL connection records exist. Without
-it, SQL connection creation and usage return `503`; file-based datasets continue
-to work.
+Compose loads this file automatically. Do not commit it or share the key. If a
+custom key has already been used, keep it unchanged while SQL connections
+encrypted with it exist. When the environment variable is not set, the backend
+uses the automatically generated key in `/app/storage`.
 
 If you need to debug or build the image locally, use [`Dockerfile`](Dockerfile):
 ```bash
@@ -562,8 +568,9 @@ Create a connection with `multipart/form-data` at `POST /datasets/sql/connection
 Use `dialect=postgresql` with `name`, `host`, `port`, `database`, `username`, and
 `password`, or `dialect=sqlite` with `name` and `database_file` (SQLite file,
 maximum 100 MiB). The backend tests the connection and returns the available
-tables plus an opaque `connectionId`; credentials are encrypted at rest with
-`SQL_CREDENTIALS_ENCRYPTION_KEY`.
+tables plus an opaque `connectionId`; credentials are encrypted at rest with the
+key in `/app/storage/sql_credentials_encryption.key`. This key is generated
+automatically; set `SQL_CREDENTIALS_ENCRYPTION_KEY` to use a custom key.
 
 Add a selected table with
 `POST /datasets/sql/connections/{connectionId}/datasets` and JSON
@@ -572,6 +579,8 @@ The result is a normal dataset and can be selected in the editor like an
 uploaded file. The editor preview reads up to `10000` sample rows; the Streamlit
 preview reads the full table. Generated ZIPs contain a CSV snapshot of the
 selected table and never contain connection credentials.
+The table list is cached in server memory for 5 minutes, and small previews for
+30 seconds. Full tables and CSV snapshot files are not included in this cache.
 
 Deleting a SQL dataset also deletes its connection when no other dataset uses
 it. An unused connection can be discarded with `DELETE

@@ -77,6 +77,11 @@ class SQLDatasetTests(unittest.TestCase):
             "SQL_CONNECTIONS_DIR",
             self.root / "connections",
         )
+        self.encryption_key_path_patch = patch.object(
+            sql_connection_service,
+            "SQL_CREDENTIALS_KEY_PATH",
+            self.root / "sql_credentials_encryption.key",
+        )
         self.preview_patch = patch(
             "app.services.preview_service.PREVIEW_DATA_DIR",
             self.root / "previews",
@@ -88,6 +93,7 @@ class SQLDatasetTests(unittest.TestCase):
         for patcher in (
             self.datasets_patch,
             self.connections_patch,
+            self.encryption_key_path_patch,
             self.preview_patch,
             self.environment_patch,
         ):
@@ -178,6 +184,45 @@ class SQLDatasetTests(unittest.TestCase):
             ).exists()
         )
 
+    def test_table_list_and_small_preview_are_cached(self):
+        client = self._client("user-1")
+        with patch.object(
+            sql_connection_service,
+            "_list_tables",
+            wraps=sql_connection_service._list_tables,
+        ) as list_tables_spy:
+            connected = self._connect_sqlite(client)
+            self.assertEqual(connected.status_code, 200, connected.text)
+            connection_id = connected.json()["connectionId"]
+            self.assertEqual(
+                sql_connection_service.list_tables("user-1", connection_id),
+                [{"schema": "", "name": "sales"}],
+            )
+            self.assertEqual(list_tables_spy.call_count, 1)
+
+        with patch.object(
+            sql_connection_service,
+            "_read_table",
+            wraps=sql_connection_service._read_table,
+        ) as read_table_spy:
+            dataset_response = client.post(
+                f"/datasets/sql/connections/{connection_id}/datasets",
+                json={"table": "sales"},
+            )
+            self.assertEqual(dataset_response.status_code, 200, dataset_response.text)
+            dataset_id = dataset_response.json()["datasetId"]
+
+            first_preview = client.get(
+                f"/datasets/{dataset_id}/preview?limit=1"
+            )
+            second_preview = client.get(
+                f"/datasets/{dataset_id}/preview?limit=1"
+            )
+            self.assertEqual(first_preview.status_code, 200, first_preview.text)
+            self.assertEqual(second_preview.status_code, 200, second_preview.text)
+            self.assertEqual(first_preview.json(), second_preview.json())
+            self.assertEqual(read_table_spy.call_count, 1)
+
     def test_sqlite_connection_is_read_only(self):
         response = self._connect_sqlite(self._client("user-1"))
         connection_id = response.json()["connectionId"]
@@ -223,19 +268,28 @@ class SQLDatasetTests(unittest.TestCase):
         self.assertNotIn("configEncrypted", app_code)
         self.assertNotIn("SQL_CREDENTIALS_ENCRYPTION_KEY", app_code)
 
-    def test_sql_preview_requires_encryption_key_and_postgres_url_quotes_credentials(self):
-        response = self._connect_sqlite(self._client("user-1"))
-        connection_id = response.json()["connectionId"]
-        dataset = self._client("user-1").post(
-            f"/datasets/sql/connections/{connection_id}/datasets",
-            json={"table": "sales"},
-        ).json()
-
+    def test_encryption_key_is_generated_once_and_reused_without_environment_key(self):
+        client = self._client("user-1")
         with patch.dict(os.environ, {"SQL_CREDENTIALS_ENCRYPTION_KEY": ""}):
-            preview = self._client("user-1").get(
-                f"/datasets/{dataset['datasetId']}/preview"
+            response = self._connect_sqlite(client)
+            self.assertEqual(response.status_code, 200, response.text)
+            generated_key = sql_connection_service.SQL_CREDENTIALS_KEY_PATH.read_bytes()
+
+            connection_id = response.json()["connectionId"]
+            dataset_response = client.post(
+                f"/datasets/sql/connections/{connection_id}/datasets",
+                json={"table": "sales"},
             )
-        self.assertEqual(preview.status_code, 503)
+            self.assertEqual(dataset_response.status_code, 200, dataset_response.text)
+
+            preview = client.get(
+                f"/datasets/{dataset_response.json()['datasetId']}/preview"
+            )
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertEqual(
+                sql_connection_service.SQL_CREDENTIALS_KEY_PATH.read_bytes(),
+                generated_key,
+            )
 
         engine = sql_connection_service._build_engine(
             {
