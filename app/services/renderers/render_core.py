@@ -349,7 +349,7 @@ def grid_height(component):
         return requested_rows
     chrome_height = (
         0
-        if component_type in {"text", "metric", "selectbox", "data_control", "progress", "page_link", "tab_group"}
+        if component_type in {"text", "divider", "callout", "metric", "selectbox", "data_control", "progress", "page_link", "tab_group"}
         else CARD_CHROME_HEIGHT
     )
     pitch = GRID_ROW_HEIGHT + GRID_ROW_GAP
@@ -575,6 +575,8 @@ def dashboard_grid_style(placements, components=None):
                 f"  background-color: {progress_color} !important;",
                 "}",
             ])
+        if component.get("type") == "divider":
+            rules.extend([f".{key_class} hr {{", "  margin-block: 0;", "}"])
         compact_component = component.get("type") in {
             "text", "metric", "selectbox", "data_control", "progress",
         }
@@ -1267,8 +1269,13 @@ def render_component(
     height_mode = component.get("heightMode") or (
         "auto" if compact_component else "fixed"
     )
-    is_content_sized = compact_component and (grouped or height_mode == "auto")
-    if compact_component:
+    is_content_block = component_type in {"divider", "callout"}
+    is_content_sized = (compact_component and (grouped or height_mode == "auto")) or (is_content_block and grouped)
+    if is_content_block:
+        content_height = requested_height
+        if component_type == "divider":
+            vertical_alignment = "center"
+    elif compact_component:
         content_height = max(60, requested_height)
     else:
         outer_height = container_height or requested_height + CARD_CHROME_HEIGHT
@@ -1291,6 +1298,16 @@ def render_component(
             render_progress(component, filtered_dataframe)
         elif component_type == "text":
             render_text(component)
+        elif component_type == "divider":
+            st.divider()
+        elif component_type == "callout":
+            render_callout = {
+                "info": st.info,
+                "success": st.success,
+                "warning": st.warning,
+                "error": st.error,
+            }[component.get("tone", "info")]
+            render_callout(component["content"])
         elif component_type == "page_link":
             render_page_link(component, navigation_pages or {})
         elif component_type == "table":
@@ -1322,7 +1339,7 @@ def render_layout_group(
         component.get("pageId", DEFAULT_PAGE_ID),
         component.get("id"),
     )
-    compact_types = {"text", "metric", "selectbox", "data_control", "progress", "page_link"}
+    compact_types = {"text", "divider", "callout", "metric", "selectbox", "data_control", "progress", "page_link"}
     group_height = (
         "content"
         if children and all(child.get("type") in compact_types for child in children)
@@ -1344,7 +1361,7 @@ def render_layout_group(
                 gap=gap_value,
         ):
             for child in children:
-                if child.get("type") in {"text", "page_link"}:
+                if child.get("type") in {"text", "divider", "callout", "page_link"}:
                     render_component(
                         child,
                         None,
@@ -1378,7 +1395,7 @@ def render_tab_group(component, schema, datasets, filtered_datasets, navigation_
     fallback_id = tabs[0].get("id")
 
     def render_tab_child(child, available_height):
-        if child.get("type") in {"text", "page_link"}:
+        if child.get("type") in {"text", "divider", "callout", "page_link"}:
             render_component(child, None, None, None, navigation_pages, grouped=True)
             return
         dataset_id = resolve_dataset_id(child, datasets)
@@ -1474,7 +1491,7 @@ def render_dashboard(schema, datasets, page_id=None, navigation_pages=None):
                         grid_pixel_height(item["h"]),
                     )
                 continue
-            if component.get("type") == "page_link":
+            if component.get("type") in {"divider", "callout", "page_link"}:
                 render_component(
                     component,
                     None,

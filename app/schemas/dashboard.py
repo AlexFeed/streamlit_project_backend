@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 
 Aggregation = Literal["none", "sum", "mean", "count", "min", "max"]
@@ -231,6 +231,18 @@ class TextView(ComponentBase):
     )
 
 
+class DividerView(ComponentBase):
+    type: Literal["divider"]
+    surface: Surface = "none"
+
+
+class CalloutView(ComponentBase):
+    type: Literal["callout"]
+    surface: Surface = "none"
+    content: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    tone: Literal["info", "success", "warning", "error"] = "info"
+
+
 class PageLinkView(ComponentBase):
     type: Literal["page_link"]
     surface: Surface = "none"
@@ -299,7 +311,7 @@ class TabGroupView(ComponentBase):
 
 
 DashboardView = Annotated[
-    ChartView | MetricView | ProgressView | TextView | PageLinkView | TableView | LayoutGroupView | TabGroupView,
+    ChartView | MetricView | ProgressView | TextView | DividerView | CalloutView | PageLinkView | TableView | LayoutGroupView | TabGroupView,
     Field(discriminator="type"),
 ]
 
@@ -361,7 +373,7 @@ class DashboardSchema(BaseModel):
                     f'Target page "{component.target_page_id}" does not exist'
                 )
             if (
-                component.type not in {"text", "metric", "selectbox", "data_control", "progress", "page_link", "layout_group", "tab_group"}
+                component.type not in {"text", "divider", "callout", "metric", "selectbox", "data_control", "progress", "page_link", "layout_group", "tab_group"}
                 and component.layout.height < 120
             ):
                 raise ValueError(
