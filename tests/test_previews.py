@@ -536,6 +536,80 @@ class PreviewRenderTests(unittest.TestCase):
         self.assertEqual(len(app.error), 0)
         self.assertEqual([metric.value for metric in app.metric], ["40", "200"])
 
+    def test_preview_render_invalidates_cache_when_snapshot_file_changes(self):
+        import os
+
+        from streamlit.testing.v1 import AppTest
+
+        preview_script = (
+            Path(__file__).resolve().parents[1]
+            / "app"
+            / "services"
+            / "renderers"
+            / "preview_render.py"
+        )
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            snapshot_path = Path(temp_dir) / "cached_snapshot.csv"
+            snapshot_path.write_text(
+                "region,sales\nNorth,10\nSouth,20\n",
+                encoding="utf-8",
+            )
+            payload = {
+                "schema": {
+                    "version": 2,
+                    "dashboard": {"title": "Snapshot Refresh", "grid": {"columns": 12}},
+                    "dataSources": [
+                        {
+                            "type": "backend_dataset",
+                            "datasetId": "ds-sql-1",
+                            "name": snapshot_path.name,
+                            "format": "csv",
+                            "fields": ["region", "sales"],
+                        }
+                    ],
+                    "filters": [],
+                    "views": [
+                        {
+                            "id": "metric-sales",
+                            "type": "metric",
+                            "datasetId": "ds-sql-1",
+                            "order": 1,
+                            "layout": {"width": 6, "height": 120},
+                            "title": "Sales",
+                            "field": "sales",
+                            "aggregation": "sum",
+                        }
+                    ],
+                },
+                "datasetsPaths": {"ds-sql-1": str(snapshot_path.resolve())},
+                "revision": 1,
+                "updatedAt": "2026-11-30T10:00:00Z",
+            }
+
+            mock_response = MagicMock()
+            mock_response.status_code = 200
+            mock_response.json.return_value = payload
+
+            with patch("requests.get", return_value=mock_response):
+                app = AppTest.from_file(preview_script, default_timeout=20)
+                app.query_params["session_id"] = "session-refresh"
+                app.run()
+                self.assertEqual([metric.value for metric in app.metric], ["30"])
+
+                # Overwrite the same path with equal byte length and newer mtime
+                snapshot_path.write_text(
+                    "region,sales\nNorth,10\nSouth,90\n",
+                    encoding="utf-8",
+                )
+                bumped_time = snapshot_path.stat().st_mtime + 2
+                os.utime(snapshot_path, (bumped_time, bumped_time))
+
+                app.run()
+                self.assertEqual(len(app.exception), 0)
+                self.assertEqual(len(app.error), 0)
+                self.assertEqual([metric.value for metric in app.metric], ["100"])
+
 
 if __name__ == "__main__":
     unittest.main()

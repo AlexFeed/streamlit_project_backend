@@ -689,6 +689,108 @@ class DatasetRegistryTests(unittest.TestCase):
         self.assertEqual(saved["sheetName"], "Details")
         self.assertEqual(saved["fields"], ["region", "sales"])
 
+    def test_custom_snapshot_dataset_works_across_preview_and_zip_export(self):
+        import zipfile
+        from typing import ClassVar
+
+        from app.domain.datasets import BaseDataset, CsvDataset, DatasetRegistry
+        from app.services import generator_service, preview_service
+
+        class SyntheticApiDataset(BaseDataset):
+            format_name: ClassVar[str] = "synthetic_api"
+            export_as_csv_snapshot: ClassVar[bool] = True
+
+            def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+                frame = pd.DataFrame(
+                    {"region": ["North", "South"], "sales": [10, 25]}
+                )
+                return frame.head(nrows) if nrows is not None else frame
+
+            @classmethod
+            def export_loader_lines(cls) -> list[str]:
+                return ["raise ValueError('Must be snapshotted before export')"]
+
+        registry = DatasetRegistry()
+        registry.register(CsvDataset)
+        registry.register(SyntheticApiDataset)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            datasets_dir = root / "datasets"
+            ds_dir = datasets_dir / "user-1" / "api-ds-1"
+            ds_dir.mkdir(parents=True, exist_ok=True)
+            (ds_dir / "meta.json").write_text(
+                json.dumps(
+                    {
+                        "datasetId": "api-ds-1",
+                        "userId": "user-1",
+                        "name": "remote_sales",
+                        "format": "synthetic_api",
+                        "apiToken": "secret-api-token",
+                        "fields": ["region", "sales"],
+                        "fieldTypes": {"region": "string", "sales": "number"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            schema = {
+                "version": 2,
+                "dashboard": {"title": "API Dashboard", "grid": {"columns": 12}},
+                "dataSources": [
+                    {
+                        "type": "backend_dataset",
+                        "datasetId": "api-ds-1",
+                        "name": "remote_sales",
+                        "format": "synthetic_api",
+                    }
+                ],
+                "filters": [],
+                "views": [
+                    {
+                        "id": "metric-1",
+                        "type": "metric",
+                        "datasetId": "api-ds-1",
+                        "order": 1,
+                        "layout": {"width": 4, "height": 160},
+                        "field": "sales",
+                        "aggregation": "sum",
+                    }
+                ],
+            }
+
+            with (
+                patch.object(dataset_service, "DATASETS_DIR", datasets_dir),
+                patch.object(dataset_service, "dataset_registry", registry),
+                patch.object(generator_service, "dataset_registry", registry),
+                patch.object(preview_service, "dataset_registry", registry),
+                patch.object(preview_service, "PREVIEW_DATA_DIR", root / "previews"),
+            ):
+                preview_svc = preview_service.PreviewService(ttl_seconds=60)
+                created = preview_svc.create_preview("user-1", schema)
+                updated = preview_svc.update_preview(
+                    created["sessionId"],
+                    "user-1",
+                    schema,
+                )
+                self.assertEqual(updated["revision"], 2)
+
+                session = preview_svc.get_preview(created["sessionId"])
+                source = session["schema"]["dataSources"][0]
+                self.assertEqual(source["format"], "csv")
+                self.assertNotIn("apiToken", source)
+                snapshot_path = Path(session["datasetsPaths"]["api-ds-1"])
+                self.assertIn("North,10", snapshot_path.read_text(encoding="utf-8"))
+
+                zip_buffer = generator_service.build_dashboard_zip("user-1", schema)
+                with zipfile.ZipFile(zip_buffer, "r") as archive:
+                    csv_text = archive.read("data/api-ds-1.csv").decode("utf-8")
+                    self.assertIn("South,25", csv_text)
+                    app_code = archive.read("app.py").decode("utf-8")
+                    compile(app_code, "app.py", "exec")
+                    self.assertNotIn("secret-api-token", app_code)
+                    self.assertNotIn("synthetic_api", app_code)
+
 
 if __name__ == "__main__":
     unittest.main()

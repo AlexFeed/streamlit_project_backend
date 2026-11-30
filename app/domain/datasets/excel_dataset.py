@@ -20,10 +20,29 @@ class ExcelDataset(FileDataset):
         sheetName: str | None = None,
         **options: Any,
     ) -> None:
+        """Initialize an Excel dataset with an optional target worksheet name.
+
+        Args:
+            path: Path to the Excel workbook file on disk.
+            sheet_name: Preferred worksheet name in snake_case.
+            sheetName: CamelCase alias for worksheet name (used by ``meta.json``).
+            **options: Additional options forwarded to ``FileDataset``.
+
+        Returns:
+            None.
+        """
         super().__init__(path=path, **options)
         self.sheet_name = sheet_name if sheet_name is not None else sheetName
 
     def _resolve_sheet_name(self, available_sheets: list[Any]) -> str:
+        """Resolve and store a valid worksheet name, falling back to the first sheet.
+
+        Args:
+            available_sheets: Sheet names reported by ``pandas.ExcelFile``.
+
+        Returns:
+            Selected worksheet name guaranteed to exist in ``available_sheets``.
+        """
         if not available_sheets:
             raise ValueError("Excel workbook contains no sheets")
         if not self.sheet_name or self.sheet_name not in available_sheets:
@@ -31,6 +50,11 @@ class ExcelDataset(FileDataset):
         return self.sheet_name
 
     def detect_options(self) -> dict[str, Any]:
+        """Inspect the workbook and resolve the active worksheet name to persist.
+
+        Returns:
+            Dictionary containing the resolved ``"sheetName"``.
+        """
         with pd.ExcelFile(self.path) as excel_file:
             selected_sheet = self._resolve_sheet_name(excel_file.sheet_names)
         return {
@@ -41,6 +65,14 @@ class ExcelDataset(FileDataset):
         self,
         sample_rows: int = 100,
     ) -> tuple[dict[str, Any], list[str], dict[str, str]]:
+        """Resolve the worksheet and infer schema while opening the Excel workbook only once.
+
+        Args:
+            sample_rows: Maximum number of rows to read for schema inference.
+
+        Returns:
+            Tuple ``(options, fields, field_types)`` with resolved ``sheetName``, column names, and field types.
+        """
         with pd.ExcelFile(self.path) as excel_file:
             selected_sheet = self._resolve_sheet_name(excel_file.sheet_names)
             sample_df = pd.read_excel(
@@ -52,6 +84,14 @@ class ExcelDataset(FileDataset):
         return {"sheetName": selected_sheet}, fields, field_types
 
     def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+        """Read the selected worksheet into a pandas DataFrame.
+
+        Args:
+            nrows: Optional maximum number of rows to read; ``None`` reads the entire sheet.
+
+        Returns:
+            Loaded pandas DataFrame from the resolved worksheet (or the first sheet as fallback).
+        """
         with pd.ExcelFile(self.path) as excel_file:
             target_sheet: str | int = (
                 self.sheet_name
@@ -63,6 +103,14 @@ class ExcelDataset(FileDataset):
 
     @classmethod
     def build_export_source(cls, source: dict[str, Any]) -> dict[str, Any]:
+        """Build export metadata including the target Excel worksheet name.
+
+        Args:
+            source: Raw data source metadata dictionary.
+
+        Returns:
+            Export source metadata dict with ``"sheetName"`` added.
+        """
         return {
             **super().build_export_source(source),
             "sheetName": source.get("sheetName"),
@@ -70,6 +118,11 @@ class ExcelDataset(FileDataset):
 
     @classmethod
     def export_loader_lines(cls) -> list[str]:
+        """Return generated Python lines for reading Excel workbooks in exported app.py.
+
+        Returns:
+            List of Python statement lines that load the workbook sheet with pandas.
+        """
         return [
             "path = data_dir / source['name']",
             "if not path.exists():",
@@ -83,6 +136,15 @@ class ExcelDataset(FileDataset):
         file_obj: BinaryIO,
         filename: str | None = None,
     ) -> list[str]:
+        """List worksheet names from an uploaded Excel file stream without saving it to disk.
+
+        Args:
+            file_obj: Binary file-like object positioned at the workbook contents.
+            filename: Original uploaded filename used to validate the Excel extension.
+
+        Returns:
+            List of worksheet names present in the workbook.
+        """
         ext = Path(filename or "").suffix.lower()
         if ext not in cls.extensions:
             raise ValueError("File is not an Excel workbook (.xlsx, .xls)")

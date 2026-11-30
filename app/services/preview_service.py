@@ -20,7 +20,7 @@ class PreviewNotFoundError(ValueError):
     """Raised when a preview session does not exist or has expired."""
 
 
-PREVIEW_DATA_DIR = Path("storage/previews")
+PREVIEW_DATA_DIR = Path("storage/remote_data_snapshots")
 SQL_PREVIEW_CACHE_TTL_SECONDS = 300
 SQL_PREVIEW_CACHE_MAX_BYTES = 512 * 1024 * 1024
 
@@ -72,8 +72,7 @@ class PreviewService:
                 "revision": 1,
                 "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
             }
-
-        return self._build_client_response(session_id)
+            return self._build_client_response(session_id)
 
     def update_preview(
         self,
@@ -85,26 +84,39 @@ class PreviewService:
 
         with self._lock:
             self._cleanup_expired()
-            session = self._get_owned_session(session_id, user_id)
-            datasets_paths, snapshot_dir = self._resolve_datasets_paths(
-                user_id,
-                validated_schema,
-                session_id,
-            )
-            previous_snapshot_dir = session.get("snapshotDir")
+            self._get_owned_session(session_id, user_id)
 
-            session.update({
-                "schema": validated_schema,
-                "datasetsPaths": datasets_paths,
-                "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
-                "updatedAt": datetime.now(UTC).isoformat(),
-                "revision": session["revision"] + 1,
-                "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
-            })
-            if previous_snapshot_dir:
-                shutil.rmtree(previous_snapshot_dir, ignore_errors=True)
+        datasets_paths, snapshot_dir = self._resolve_datasets_paths(
+            user_id,
+            validated_schema,
+            session_id,
+        )
 
-        return self._build_client_response(session_id)
+        previous_snapshot_dir = None
+        try:
+            with self._lock:
+                self._cleanup_expired()
+                session = self._get_owned_session(session_id, user_id)
+                previous_snapshot_dir = session.get("snapshotDir")
+
+                session.update({
+                    "schema": validated_schema,
+                    "datasetsPaths": datasets_paths,
+                    "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
+                    "updatedAt": datetime.now(UTC).isoformat(),
+                    "revision": session["revision"] + 1,
+                    "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
+                })
+                response = self._build_client_response(session_id)
+        except Exception:
+            if snapshot_dir:
+                shutil.rmtree(snapshot_dir, ignore_errors=True)
+            raise
+
+        if previous_snapshot_dir:
+            shutil.rmtree(previous_snapshot_dir, ignore_errors=True)
+
+        return response
 
     def get_preview(self, session_id: str) -> dict:
         with self._lock:
@@ -154,30 +166,49 @@ class PreviewService:
 
         return dataset_path
 
-    def _sql_snapshot_cache_path(self, user_id: str, dataset_id: str) -> Path:
+    def _snapshot_cache_path(self, user_id: str, dataset_id: str) -> Path:
         cache_key = hashlib.sha256(
             f"{user_id}:{dataset_id}".encode()
         ).hexdigest()
-        return PREVIEW_DATA_DIR / "sql_cache" / f"{cache_key}.csv"
+        return PREVIEW_DATA_DIR / "cache" / f"{cache_key}.csv"
 
-    def _cleanup_sql_snapshot_cache(self, cache_dir: Path) -> None:
+    def invalidate_dataset_snapshot(self, user_id: str, dataset_id: str) -> None:
+        cache_path = self._snapshot_cache_path(user_id, dataset_id)
+        try:
+            cache_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _active_dataset_paths(self) -> set[Path]:
+        with self._lock:
+            self._cleanup_expired()
+            return {
+                Path(path).resolve()
+                for session in self._sessions.values()
+                for path in session.get("datasetsPaths", {}).values()
+            }
+
+    def _cleanup_snapshot_cache(self, cache_dir: Path) -> None:
         now = time.time()
+        active_paths = self._active_dataset_paths()
         cache_files = []
         total_size = 0
         for path in cache_dir.glob("*.csv"):
-            if path.name.startswith(".sql-preview-"):
+            if path.name.startswith(".preview-snapshot-"):
                 continue
             try:
                 stat = path.stat()
             except OSError:
                 continue
-            if now - stat.st_mtime > self._sql_cache_ttl_seconds:
+            is_active = path.resolve() in active_paths
+            if not is_active and now - stat.st_mtime > self._sql_cache_ttl_seconds:
                 try:
                     path.unlink(missing_ok=True)
                 except OSError:
                     continue
                 continue
-            cache_files.append((path, stat.st_mtime, stat.st_size))
+            if not is_active:
+                cache_files.append((path, stat.st_mtime, stat.st_size))
             total_size += stat.st_size
 
         for path, _modified_at, size in sorted(cache_files, key=lambda item: item[1]):
@@ -189,7 +220,7 @@ class PreviewService:
                 continue
             total_size -= size
 
-    def _get_or_create_sql_snapshot(
+    def _get_or_create_snapshot(
         self,
         user_id: str,
         dataset_id: str,
@@ -197,10 +228,10 @@ class PreviewService:
         session_id: str,
         fallback_dir: Path | None,
     ) -> tuple[Path, Path | None]:
-        cache_path = self._sql_snapshot_cache_path(user_id, dataset_id)
+        cache_path = self._snapshot_cache_path(user_id, dataset_id)
         cache_dir = cache_path.parent
         cache_dir.mkdir(parents=True, exist_ok=True)
-        self._cleanup_sql_snapshot_cache(cache_dir)
+        self._cleanup_snapshot_cache(cache_dir)
         try:
             if (
                 self._sql_cache_ttl_seconds > 0
@@ -227,7 +258,7 @@ class PreviewService:
                 encoding="utf-8",
                 newline="",
                 suffix=".csv",
-                prefix=".sql-preview-",
+                prefix=".preview-snapshot-",
                 dir=cache_dir,
                 delete=False,
             ) as temporary_file:
@@ -240,7 +271,7 @@ class PreviewService:
             ):
                 os.replace(temporary_path, cache_path)
                 temporary_path = None
-                self._cleanup_sql_snapshot_cache(cache_dir)
+                self._cleanup_snapshot_cache(cache_dir)
                 return cache_path, None
             snapshot_dir = fallback_dir or Path(
                 tempfile.mkdtemp(
@@ -278,26 +309,33 @@ class PreviewService:
                     format_name=(dataset_meta or {}).get("format") or ds.get("format"),
                     filename=(dataset_meta or {}).get("name") or ds.get("name"),
                 )
+                if dataset_cls.export_as_csv_snapshot:
+                    if not dataset_meta:
+                        raise ValueError(f"Dataset '{ds_id}' not found")
+                    PREVIEW_DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    snapshot_path, fallback_dir = self._get_or_create_snapshot(
+                        user_id,
+                        ds_id,
+                        dataset_meta,
+                        session_id,
+                        snapshot_dir,
+                    )
+                    if fallback_dir is not None:
+                        snapshot_dir = fallback_dir
+                    datasets_paths[ds_id] = str(snapshot_path.resolve())
+                    snapshot_source = dataset_cls.build_export_source(
+                        {**ds, "name": snapshot_path.name}
+                    )
+                    if "type" in ds:
+                        snapshot_source["type"] = ds["type"]
+                    if "fields" in ds:
+                        snapshot_source["fields"] = ds["fields"]
+                    ds.clear()
+                    ds.update(snapshot_source)
+                    continue
                 if not dataset_cls.is_file_based:
                     if not dataset_meta:
                         raise ValueError(f"Dataset '{ds_id}' not found")
-                    if dataset_cls.format_name == "sql":
-                        PREVIEW_DATA_DIR.mkdir(parents=True, exist_ok=True)
-                        snapshot_path, fallback_dir = self._get_or_create_sql_snapshot(
-                            user_id,
-                            ds_id,
-                            dataset_meta,
-                            session_id,
-                            snapshot_dir,
-                        )
-                        if fallback_dir is not None:
-                            snapshot_dir = fallback_dir
-                        snapshot_name = snapshot_path.name
-                        datasets_paths[ds_id] = str(snapshot_path.resolve())
-                        ds.update({"format": "csv", "name": snapshot_name})
-                        ds.pop("connectionId", None)
-                        ds.pop("schema", None)
-                        ds.pop("table", None)
                     continue
                 path = self._get_dataset_path_or_raise(user_id, ds_id)
                 datasets_paths[ds_id] = str(path.resolve())

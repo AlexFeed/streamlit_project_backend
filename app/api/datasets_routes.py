@@ -16,7 +16,7 @@ class SQLTableSelection(BaseModel):
 
 
 @router.post("/sql/connections")
-async def create_sql_connection(
+def create_sql_connection(
     current_user: Annotated[
         auth_service.User,
         Depends(auth_service.get_current_active_user),
@@ -57,7 +57,7 @@ async def create_sql_connection(
 
 
 @router.get("/sql/connections/{connection_id}/tables")
-async def get_sql_connection_tables(
+def get_sql_connection_tables(
     connection_id: str,
     current_user: Annotated[
         auth_service.User,
@@ -65,8 +65,6 @@ async def get_sql_connection_tables(
     ],
 ):
     try:
-        if sql_connection_service.get_connection(current_user.id, connection_id) is None:
-            raise HTTPException(status_code=404, detail="SQL connection not found")
         return {
             "tables": sql_connection_service.list_tables(
                 current_user.id,
@@ -75,6 +73,11 @@ async def get_sql_connection_tables(
         }
     except sql_connection_service.SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
+    except sql_connection_service.SQLConnectionNotFoundError as error:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": error.code},
+        ) from error
     except sql_connection_service.SQLConnectionError as error:
         raise HTTPException(
             status_code=400,
@@ -85,7 +88,7 @@ async def get_sql_connection_tables(
 
 
 @router.post("/sql/connections/{connection_id}/preview")
-async def preview_sql_table(
+def preview_sql_table(
     connection_id: str,
     payload: SQLTableSelection,
     current_user: Annotated[
@@ -102,10 +105,14 @@ async def preview_sql_table(
         )
     except sql_connection_service.SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
-    except sql_connection_service.SQLConnectionError as error:
-        status_code = 404 if "not found" in str(error).lower() else 400
+    except sql_connection_service.SQLConnectionNotFoundError as error:
         raise HTTPException(
-            status_code=status_code,
+            status_code=404,
+            detail={"code": error.code},
+        ) from error
+    except sql_connection_service.SQLConnectionError as error:
+        raise HTTPException(
+            status_code=400,
             detail={"code": error.code},
         ) from error
     except ValueError as error:
@@ -113,7 +120,7 @@ async def preview_sql_table(
 
 
 @router.post("/sql/connections/{connection_id}/datasets")
-async def create_sql_dataset(
+def create_sql_dataset(
     connection_id: str,
     payload: SQLTableSelection,
     current_user: Annotated[
@@ -128,21 +135,24 @@ async def create_sql_dataset(
             payload.schema_name,
             payload.table,
         )
-    except sql_connection_service.SQLConnectionError as error:
-        status_code = 404 if "not found" in str(error).lower() else 400
+    except sql_connection_service.SQLConnectionNotFoundError as error:
         raise HTTPException(
-            status_code=status_code,
+            status_code=404,
+            detail={"code": error.code},
+        ) from error
+    except sql_connection_service.SQLConnectionError as error:
+        raise HTTPException(
+            status_code=400,
             detail={"code": error.code},
         ) from error
     except ValueError as error:
-        status_code = 404 if "not found" in str(error).lower() else 400
-        raise HTTPException(status_code=status_code, detail=str(error)) from error
+        raise HTTPException(status_code=400, detail=str(error)) from error
     except sql_connection_service.SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @router.delete("/sql/connections/{connection_id}")
-async def delete_sql_connection(
+def delete_sql_connection(
     connection_id: str,
     current_user: Annotated[
         auth_service.User,
@@ -160,7 +170,7 @@ async def delete_sql_connection(
 
 # CRUD REQUESTS FOR WORKING WITH DATASETS
 @router.post("/upload")
-async def upload_dataset(
+def upload_dataset(
         current_user: Annotated[auth_service.User, Depends(auth_service.get_current_active_user)],
         dataset: UploadFile = File(...),
         name: Annotated[str | None, Form()] = None,
@@ -184,7 +194,7 @@ async def upload_dataset(
 
 
 @router.get("/{dataset_id}")
-async def get_dataset(
+def get_dataset(
         dataset_id: str,
         current_user: Annotated[
             auth_service.User,
@@ -200,7 +210,7 @@ async def get_dataset(
 
 
 @router.get("/{dataset_id}/preview")
-async def get_dataset_preview(
+def get_dataset_preview(
         dataset_id: str,
         current_user: Annotated[
             auth_service.User,
@@ -226,7 +236,7 @@ async def get_dataset_preview(
 
 
 @router.delete("/{dataset_id}")
-async def delete_dataset(
+def delete_dataset(
         dataset_id: str,
         current_user: Annotated[
             auth_service.User,
@@ -242,7 +252,7 @@ async def delete_dataset(
 
 # Load all sheets from an Excel file
 @router.post("/inspect-sheets", dependencies=[Depends(auth_service.get_current_active_user)])
-async def inspect_sheets(
+def inspect_sheets(
         file: UploadFile = File(...)
 ):
     try:
