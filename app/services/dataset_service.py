@@ -156,7 +156,6 @@ def get_dataset_preview(
     limit: int = 10000,
 ) -> dict | None:
     meta = get_dataset_meta(user_id, dataset_id)
-    path = get_dataset_path(user_id, dataset_id)
 
     safe_limit = min(limit, 10000)
     try:
@@ -165,7 +164,6 @@ def get_dataset_preview(
             dataset_id,
             nrows=safe_limit,
             meta=meta,
-            path=path,
         )
     except sql_connection_service.SQLCredentialsConfigurationError:
         raise
@@ -203,23 +201,24 @@ def get_dataset_dataframe(
     path: Path | None = None,
 ) -> pd.DataFrame | None:
     meta = meta or get_dataset_meta(user_id, dataset_id)
-    path = path or get_dataset_path(user_id, dataset_id)
+
     if meta is None:
+        path = path or get_dataset_path(user_id, dataset_id)
         if path is None:
             return None
         meta = {}
+
     dataset_cls = dataset_registry.resolve(
         format_name=meta.get("format"),
         filename=path or meta.get("name"),
     )
-    if dataset_cls.is_file_based and not path:
-        return None
 
-    options = {}
-    if meta.get("format") == "sql":
-        options["user_id"] = user_id
-        options["connection_id"] = meta.get("connectionId")
-    dataset = dataset_registry.open(path=path, meta={**meta, **options})
+    if dataset_cls.is_file_based:
+        path = path or get_dataset_path(user_id, dataset_id)
+        if not path:
+            return None
+
+    dataset = dataset_registry.open(path=path, meta=meta, user_id=user_id)
     return dataset.read_dataframe(nrows=nrows)
 
 
@@ -229,21 +228,16 @@ def create_sql_dataset(
     schema: str | None,
     table: str,
 ) -> dict:
-    connection = sql_connection_service.get_connection(user_id, connection_id)
-    if connection is None:
-        raise ValueError("SQL connection not found")
-    dataframe = sql_connection_service.read_connection_table(
-        user_id,
-        connection_id,
-        schema,
-        table,
-        100,
+    dataset = dataset_registry.open(
+        format_name="sql",
+        user_id=user_id,
+        connection_id=connection_id,
+        schema=schema,
+        table=table,
     )
-    fields = [str(column) for column in dataframe.columns]
-    field_types = {
-        str(field): infer_field_type(dataframe[field])
-        for field in dataframe.columns
-    }
+
+    fields, field_types = dataset.extract_schema(sample_rows=100)
+
     dataset_id = str(uuid.uuid4())
     dataset_dir = _dataset_dir(user_id, dataset_id)
     dataset_dir.mkdir(parents=True, exist_ok=False)
@@ -321,10 +315,22 @@ def delete_dataset(user_id: str, dataset_id: str) -> bool:
 
     meta = get_dataset_meta(user_id, dataset_id)
     shutil.rmtree(dataset_dir)
-    if meta and meta.get("format") == "sql":
-        connection_id = meta.get("connectionId")
-        if connection_id and not _connection_has_datasets(user_id, connection_id):
-            sql_connection_service.delete_connection(user_id, connection_id)
+    if meta:
+        try:
+            dataset_cls = dataset_registry.resolve(
+                format_name=meta.get("format"),
+                filename=meta.get("name"),
+            )
+        except ValueError:
+            dataset_cls = None
+        if dataset_cls and dataset_cls.export_as_csv_snapshot:
+            from app.services.preview_service import preview_service
+
+            preview_service.invalidate_dataset_snapshot(user_id, dataset_id)
+        if meta.get("format") == "sql":
+            connection_id = meta.get("connectionId")
+            if connection_id and not _connection_has_datasets(user_id, connection_id):
+                sql_connection_service.delete_connection(user_id, connection_id)
     return True
 
 

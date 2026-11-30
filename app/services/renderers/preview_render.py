@@ -4,7 +4,6 @@ from pathlib import Path
 
 import requests
 import streamlit as st
-import streamlit.components.v1 as components
 from render_core import NATIVE_PAGE_STYLE, render_multipage_dashboard
 
 # Ensure backend root is importable even when preview_render.py is run standalone.
@@ -68,7 +67,7 @@ datasets_paths = data.get("datasetsPaths") or {}
 
 def notify_parent_ready():
     """Notify the parent modal window via postMessage that the dashboard is rendered."""
-    components.html(
+    st.iframe(
         """
         <script>
             try {
@@ -77,17 +76,20 @@ def notify_parent_ready():
             } catch (e) {}
         </script>
         """,
-        height=0,
-        width=0,
+        width="content",
+        height="content",
+        tab_index=-1,
     )
 
 
 # Cache loaded datasets in memory to speed up subsequent filter reruns
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=32)
 def load_dataset(
     ds_config: dict,
     file_path: str | None = None,
+    file_signature: tuple[int, int] | None = None,
 ):
+    del file_signature
     return dataset_registry.open(meta=ds_config, path=file_path).read_dataframe()
 
 
@@ -105,7 +107,11 @@ for ds_id in dataset_ids:
     ds_config = data_sources_by_id.get(ds_id, {})
     file_path = datasets_paths.get(ds_id)
     try:
-        datasets[ds_id] = load_dataset(ds_config, file_path)
+        file_signature = None
+        if file_path is not None:
+            file_stat = Path(file_path).stat()
+            file_signature = (file_stat.st_mtime_ns, file_stat.st_size)
+        datasets[ds_id] = load_dataset(ds_config, file_path, file_signature)
     except Exception as error:
         display_name = ds_config.get("name") or ds_id
         st.error(f"Failed to read data ({display_name}): {error}")

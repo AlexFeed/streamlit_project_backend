@@ -15,6 +15,13 @@ def detect_file_encoding(file_path: Path, sample_size: int = 65536) -> str:
     2. Fast-path for valid UTF-8
     3. Universal charset-normalizer detector
     4. Fallback for corrupted data
+
+    Args:
+        file_path: Path to the text file to inspect.
+        sample_size: Number of leading bytes to read for encoding detection.
+
+    Returns:
+        Normalized Python codec name (e.g. ``"utf-8"``, ``"utf-8-sig"``, ``"cp1251"``).
     """
     with file_path.open("rb") as f:
         raw = f.read(sample_size)
@@ -81,11 +88,27 @@ class DelimitedDataset(FileDataset):
         encoding: str | None = None,
         **options: Any,
     ) -> None:
+        """Initialize a delimited text dataset with optional delimiter and encoding overrides.
+
+        Args:
+            path: Path to the delimited file on disk.
+            delimiter: Column delimiter character, ``"auto"``, or ``None`` for auto-detection.
+            encoding: Character encoding name, ``"auto"``, or ``None`` for auto-detection.
+            **options: Additional options forwarded to ``FileDataset``.
+
+        Returns:
+            None.
+        """
         super().__init__(path=path, **options)
         self.delimiter = delimiter
         self.encoding = encoding
 
     def detect_options(self) -> dict[str, Any]:
+        """Auto-detect file encoding and column delimiter when not explicitly provided.
+
+        Returns:
+            Dictionary with resolved ``"delimiter"`` and ``"encoding"`` values.
+        """
         if not self.encoding or self.encoding == "auto":
             # Auto-detect the data source encoding
             self.encoding = detect_file_encoding(self.path)
@@ -106,6 +129,14 @@ class DelimitedDataset(FileDataset):
         }
 
     def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
+        """Read the delimited text file into a pandas DataFrame.
+
+        Args:
+            nrows: Optional maximum number of rows to read; ``None`` reads the entire file.
+
+        Returns:
+            Loaded pandas DataFrame.
+        """
         sep = self.delimiter or self.default_delimiter
         return pd.read_csv(
             self.path,
@@ -117,6 +148,14 @@ class DelimitedDataset(FileDataset):
 
     @classmethod
     def build_export_source(cls, source: dict[str, Any]) -> dict[str, Any]:
+        """Build export metadata including delimiter and encoding settings.
+
+        Args:
+            source: Raw data source metadata dictionary.
+
+        Returns:
+            Export source metadata dict with ``"delimiter"`` and ``"encoding"`` keys added.
+        """
         return {
             **super().build_export_source(source),
             "delimiter": source.get("delimiter"),
@@ -125,6 +164,11 @@ class DelimitedDataset(FileDataset):
 
     @classmethod
     def export_loader_lines(cls) -> list[str]:
+        """Return generated Python lines for reading delimited files in exported app.py.
+
+        Returns:
+            List of Python statement lines that load the CSV/TSV file with pandas.
+        """
         return [
             "path = data_dir / source['name']",
             "if not path.exists():",

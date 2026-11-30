@@ -188,8 +188,12 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
         ds_overrides = {key: value for key, value in ds.items() if value is not None}
         merged_source = {**dataset_meta, **ds_overrides}
 
-        if dataset_cls.format_name == "sql":
-            dataframe = dataset_service.get_dataset_dataframe(user_id, dataset_id)
+        if dataset_cls.export_as_csv_snapshot:
+            dataframe = dataset_service.get_dataset_dataframe(
+                user_id,
+                dataset_id,
+                meta=dataset_meta,
+            )
             if dataframe is None:
                 raise DatasetNotFoundError("Dataset not found")
             source_name = f"{dataset_id}.csv"
@@ -197,12 +201,14 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
                 source_name = f"{dataset_id}_{source_name}"
             used_names.add(source_name)
             dataset_files.append((None, source_name, dataframe.to_csv(index=False)))
-            merged_source = {
-                **merged_source,
-                "format": "csv",
-                "name": source_name,
-            }
-        elif dataset_cls.is_file_based:
+            resolved_sources.append(
+                dataset_cls.build_export_source(
+                    {**merged_source, "name": source_name}
+                )
+            )
+            continue
+
+        if dataset_cls.is_file_based:
             dataset_path = dataset_service.get_dataset_path(user_id, dataset_id)
             if not dataset_path:
                 raise DatasetNotFoundError("Dataset not found")
@@ -219,9 +225,7 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
             {
                 **merged_source,
                 "name": source_name,
-                "format": (
-                    "csv" if dataset_cls.format_name == "sql" else dataset_cls.format_name
-                ),
+                "format": dataset_cls.format_name,
             }
         )
 

@@ -219,11 +219,14 @@ storage/datasets/<userId>/<datasetId>/
 storage/sql_connections/<userId>/<connectionId>/
   connection.json
   database.sqlite  # SQLite sources only
+
+storage/remote_data_snapshots/
+  cache/           # Temporary CSV snapshots reused across Streamlit previews
 ```
 
 * `<name>.<ext>` — uploaded data file (saved under the dataset's name).
 * `meta.json` — dataset metadata: `datasetId`, `userId`, file name (`name`), `format`, `delimiter`, `encoding`, workbook sheet (`sheetName`), column list (`fields`), column types (`fieldTypes`), size in bytes (`size`), and `createdAt`.
-* SQL connection settings are encrypted in `connection.json`; credentials are never returned to the frontend or embedded into saved projects or generated ZIPs. SQLite database uploads are limited to 100 MiB. SQLite and PostgreSQL connections are read-only.
+* SQL connection settings are encrypted in `connection.json`; credentials are never returned to the frontend or embedded into saved projects or generated ZIPs. SQLite database uploads are limited to 100 MiB. SQLite and PostgreSQL connections are read-only, and PostgreSQL connections block private/loopback/link-local hosts by default unless `ALLOW_PRIVATE_SQL_HOSTS=true`.
 
 #### Projects
 
@@ -576,22 +579,28 @@ Add a selected table with
 `POST /datasets/sql/connections/{connectionId}/datasets` and JSON
 `{"schema": "public", "table": "sales"}` (`schema` may be omitted for SQLite).
 The result is a normal dataset and can be selected in the editor like an
-uploaded file. The editor preview reads up to `10000` sample rows; the Streamlit
-preview reads the full table. Generated ZIPs contain a CSV snapshot of the
-selected table and never contain connection credentials.
-The table list is cached in server memory for 5 minutes, and small previews for
-30 seconds. Full tables are not cached in memory. A Streamlit preview snapshot
-is temporarily cached on disk for up to 5 minutes (up to 512 MiB total) and
-reused when the preview is reopened. ZIP export always reads the table again.
+uploaded file. Before adding a table, the editor can check access and retrieve
+up to `100` rows with `POST /datasets/sql/connections/{connectionId}/preview`
+using the same JSON body. On SQL errors, the API returns a code in
+`detail.code`, such as `sql_permission_denied` or `sql_table_unavailable`.
 
-Before adding a table, the editor can check access and retrieve up to 100 rows
-with `POST /datasets/sql/connections/{connectionId}/preview` using the same
-JSON body. On SQL errors, the API returns a code in `detail.code`, such as
-`sql_permission_denied` or `sql_table_unavailable`.
+##### SQL Caching & Data Flow (Frontend ↔ Backend)
 
-Deleting a SQL dataset also deletes its connection when no other dataset uses
-it. An unused connection can be discarded with `DELETE
-/datasets/sql/connections/{connectionId}`.
+| Layer | Storage | TTL & Limits | Where the frontend uses it |
+| --- | --- | --- | --- |
+| **Table list** (`_tables_list_cache`) | Backend RAM | `5 min`, up to `256` entries | Listing available tables after connecting (`POST /datasets/sql/connections`, `GET .../tables`) and validating table names |
+| **Table preview rows** (`_table_preview_cache`) | Backend RAM | `5 min`, up to `1000` rows/table, `32` entries / `16 MiB` total | SQL modal preview (`100` rows), schema/type inference on dataset creation (`100` rows), and the Recharts editor canvas (`GET /datasets/{id}/preview?limit=1000`) |
+| **Full CSV snapshots** (`storage/remote_data_snapshots/cache/`) | Backend disk | `5 min` (`SQL_PREVIEW_CACHE_TTL_SECONDS`), up to `512 MiB` total | Live **Streamlit preview** (`POST /preview`, `PUT /preview/{id}`); reused across preview reopen/updates and cleared when the dataset is deleted |
+| **Streamlit in-memory cache** (`@st.cache_data`) | Streamlit process RAM | Keyed by `(mtime, size)`, up to `32` entries | Instant filter/widget reruns inside live Streamlit preview without re-reading the CSV snapshot from disk |
+
+Full tables (bounded by `SQL_MAX_TABLE_ROWS`, default `200000`) are never cached
+in backend RAM. Generated ZIPs (`POST /generate`) always read a fresh full
+table from the database, package it as a CSV snapshot, and never include
+connection credentials.
+
+Deleting a SQL dataset also deletes its cached CSV snapshot and removes the
+connection when no other dataset uses it. An unused connection can be discarded
+with `DELETE /datasets/sql/connections/{connectionId}`.
 
 ---
 
@@ -918,6 +927,10 @@ app/
 | `PREVIEW_PUBLIC_URL` | `http://localhost:8501` | Public URL used to build `previewUrl` |
 | `PREVIEW_SESSION_TTL_SECONDS` | `1800` | Inactive preview session lifetime (30 min) |
 | `STREAMLIT_BUILDER_API_BASE` | `http://localhost:8000` | FastAPI base URL used by `preview_render.py` |
+| `SQL_CREDENTIALS_ENCRYPTION_KEY` | auto-generated in `storage/` | Optional custom Fernet key for encrypting saved SQL connection credentials |
+| `SQL_PREVIEW_CACHE_TTL_SECONDS` | `300` | On-disk TTL (seconds) for cached remote/SQL CSV snapshots in `storage/remote_data_snapshots/` |
+| `SQL_MAX_TABLE_ROWS` | `200000` | Maximum row count allowed when reading a full SQL table for preview or ZIP export |
+| `ALLOW_PRIVATE_SQL_HOSTS` | `false` | Set to `true` (`1`/`yes`) to allow PostgreSQL connections to loopback/private/link-local hosts in local development |
 
 ---
 

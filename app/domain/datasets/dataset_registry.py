@@ -11,11 +11,27 @@ class DatasetRegistry:
     """Registry mapping format names and file extensions to BaseDataset subclasses."""
 
     def __init__(self, default_cls: type[BaseDataset] = CsvDataset) -> None:
+        """Initialize an empty dataset registry with a fallback handler class.
+
+        Args:
+            default_cls: Dataset class returned when neither format name nor extension matches.
+
+        Returns:
+            None.
+        """
         self._by_format: dict[str, type[BaseDataset]] = {}
         self._by_extension: dict[str, type[BaseDataset]] = {}
         self._default_cls = default_cls
 
     def register(self, dataset_cls: type[BaseDataset]) -> type[BaseDataset]:
+        """Register a dataset handler class by its format name and file extensions.
+
+        Args:
+            dataset_cls: ``BaseDataset`` subclass declaring a non-empty ``format_name``.
+
+        Returns:
+            The registered ``dataset_cls`` (allows decorator-style usage).
+        """
         format_key = dataset_cls.format_name.strip().lower()
         if not format_key:
             raise ValueError("Dataset class must define a non-empty format_name")
@@ -32,6 +48,15 @@ class DatasetRegistry:
         format_name: str | None = None,
         filename: str | Path | None = None,
     ) -> type[BaseDataset]:
+        """Resolve a dataset handler class by explicit format name or filename extension.
+
+        Args:
+            format_name: Optional explicit format identifier (e.g. ``"csv"``, ``"excel"``, ``"sql"``).
+            filename: Optional filename or path used to match by extension when ``format_name`` is omitted.
+
+        Returns:
+            Matching ``BaseDataset`` subclass, or ``self._default_cls`` if no match is found.
+        """
         if format_name and format_name.strip():
             matched = self._by_format.get(format_name.strip().lower())
             if matched is None:
@@ -54,6 +79,17 @@ class DatasetRegistry:
         format_name: str | None = None,
         **options: Any,
     ) -> BaseDataset:
+        """Resolve the appropriate dataset handler and instantiate it from metadata/options.
+
+        Args:
+            path: Optional filesystem path for file-backed datasets.
+            meta: Optional stored dataset metadata dictionary (e.g. from ``meta.json``).
+            format_name: Optional explicit format override taking precedence over ``meta["format"]``.
+            **options: Extra options merged on top of ``meta`` before instantiation.
+
+        Returns:
+            Initialized ``BaseDataset`` instance ready for reading or inspection.
+        """
         config = {**(meta or {}), **options}
         resolved_format = format_name or config.get("format")
         filename = path if path is not None else config.get("name")
@@ -64,6 +100,14 @@ class DatasetRegistry:
         self,
         sources: list[dict[str, Any]],
     ) -> list[str]:
+        """Collect unique pip package requirements needed by the given exported data sources.
+
+        Args:
+            sources: List of exported data source metadata dicts from a dashboard schema.
+
+        Returns:
+            Deduplicated list of pip requirement specifiers in encounter order.
+        """
         requirements: list[str] = []
         for source in sources:
             dataset_cls = self.resolve(
