@@ -117,17 +117,27 @@ class ExcelDataset(FileDataset):
         }
 
     @classmethod
-    def export_loader_lines(cls) -> list[str]:
-        """Return generated Python lines for reading Excel workbooks in exported app.py.
+    def export_direct_loader_lines(
+        cls,
+        source: dict[str, Any],
+        data_dir_var: str = "DATA_DIR",
+    ) -> list[str]:
+        """Return direct ``pd.read_excel`` lines for a standalone cached loader in ``app.py``.
+
+        Args:
+            source: Sanitized export data source metadata (name and optional ``sheetName``).
+            data_dir_var: Name of the ``Path`` variable pointing to the exported ``data/`` directory.
 
         Returns:
-            List of Python statement lines that load the workbook sheet with pandas.
+            List of Python statement lines that resolve the workbook path and call ``pd.read_excel``.
         """
+        filename = source.get("name") or "data.xlsx"
+        sheet = source.get("sheetName") or 0
         return [
-            "path = data_dir / source['name']",
+            f"path = {data_dir_var} / {filename!r}",
             "if not path.exists():",
             "    raise FileNotFoundError(f'Data file not found: {path}')",
-            "return pd.read_excel(path, sheet_name=source.get('sheetName') or 0)",
+            f"return pd.read_excel(path, sheet_name={sheet!r})",
         ]
 
     @classmethod

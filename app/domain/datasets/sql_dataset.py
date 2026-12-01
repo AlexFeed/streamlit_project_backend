@@ -67,10 +67,19 @@ class SQLDataset(BaseDataset):
         )
 
     @classmethod
-    def export_loader_lines(cls) -> list[str]:
-        """Return fallback loader lines guarding against exporting un-snapshotted SQL sources.
+    def export_direct_loader_lines(
+        cls,
+        source: dict[str, Any],
+        data_dir_var: str = "DATA_DIR",
+    ) -> list[str]:
+        """Guard against generating direct code for an un-snapshotted SQL source.
+
+        Args:
+            source: Unused; SQL sources must be snapshotted to CSV before code generation.
+            data_dir_var: Unused data directory variable name.
 
         Returns:
-            List with a single ``raise ValueError(...)`` line because SQL sources export as CSV snapshots.
+            List with a single ``raise ValueError(...)`` statement line.
         """
+        del source, data_dir_var
         return ["raise ValueError('SQL sources must be snapshotted before export')"]

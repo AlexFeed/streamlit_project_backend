@@ -20,7 +20,7 @@ SECRET_KEY = os.getenv(
     "59438908cf083f26877e255a08ee838128afdcd2f419364c7eab7a7a32cfd3f2",
 )
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7 # One-week token lifetime
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # One-week token lifetime
 
 # Auth scheme
 # tokenUrl points to the token endpoint. Auth routes are mounted with the /auth prefix,
@@ -30,6 +30,7 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 # Password hashing configs
 password_hash = PasswordHash.recommended()
 DUMMY_HASH = password_hash.hash("dummypassword")
+
 
 # Token models
 class Token(BaseModel):
@@ -49,6 +50,7 @@ class User(BaseModel):
     createdAt: datetime | None = None
     disabled: bool | None = None
 
+
 class UserInDB(User):
     passwordHash: str
 
@@ -57,8 +59,10 @@ class UserInDB(User):
 def verify_password(plain_password, hashed_password):
     return password_hash.verify(plain_password, hashed_password)
 
+
 def get_password_hash(password):
     return password_hash.hash(password)
+
 
 def get_user_by_email(db: dict, email: str):
     normalized_email = email.strip().lower()
@@ -68,6 +72,7 @@ def get_user_by_email(db: dict, email: str):
             return UserInDB(**user)
 
     return None
+
 
 def get_user_by_id(db: dict, user_id: str):
     user = db.get(user_id)
@@ -108,6 +113,7 @@ def create_access_token(data: dict, expires_delta: timedelta | None = None):
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt
 
+
 # Retrieve user after verifying the provided email and password
 def authenticate_user(db, email: str, password: str):
     user = get_user_by_email(db, email)
@@ -118,6 +124,7 @@ def authenticate_user(db, email: str, password: str):
     if not verify_password(password, user.passwordHash):
         return False
     return user
+
 
 # Retrieve user by token
 async def get_current_user_by_token(token: Annotated[str, Depends(oauth2_scheme)]):
@@ -151,13 +158,15 @@ async def get_current_user_by_token(token: Annotated[str, Depends(oauth2_scheme)
         disabled=user.disabled,
     )
 
+
 # Retrieve only a currently active user
 async def get_current_active_user(
-        current_user: Annotated[User, Depends(get_current_user_by_token)],
+    current_user: Annotated[User, Depends(get_current_user_by_token)],
 ):
     if current_user.disabled:
         raise HTTPException(status_code=400, detail="Inactive user")
     return current_user
+
 
 # Log in a user to issue a token for subsequent authentication
 def login_user(email: str, password: str) -> Token:
@@ -196,7 +205,6 @@ def register_user(email: str, password: str, name: str | None = None) -> User:
 
     if is_existing_user:
         raise ValueError("User already exists")
-
 
     user_id = str(uuid.uuid4())
     user_dict = {

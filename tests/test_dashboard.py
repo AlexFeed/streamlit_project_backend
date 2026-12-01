@@ -8,12 +8,35 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
+import streamlit as st
 from pydantic import ValidationError
 from streamlit.testing.v1 import AppTest
 
+from app.domain.streamlit_components import (
+    CARD_CHROME_HEIGHT,
+    AreaChartComponent,
+    DataControlFilterComponent,
+    MetricComponent,
+    PageLinkComponent,
+    PreviewContext,
+    ProgressComponent,
+    ProgressDTO,
+    SelectboxFilterComponent,
+    TableComponent,
+    TextComponent,
+    apply_filters,
+    axis_tick_values,
+    calculate_metric,
+    component_grid_height,
+    component_registry,
+    dashboard_grid_style,
+    downsample_frame,
+    pack_components,
+    prepare_chart_data,
+    render_component_card,
+)
 from app.schemas.dashboard import validate_dashboard_schema
 from app.services.generator_service import generate_streamlit_code
-from app.services.renderers import render_core
 from app.utils.schema_utils import (
     get_dashboard_title,
     python_string_literal,
@@ -120,31 +143,33 @@ class DashboardSchemaTests(unittest.TestCase):
             {"id": "page-details", "title": "Детали", "order": 2},
         ]
         schema["filters"][0]["widget"] = "radio"
-        schema["views"].extend([
-            {
-                "id": "table-1",
-                "type": "table",
-                "pageId": "page-main",
-                "datasetId": "dataset-1",
-                "order": 4,
-                "layout": {"width": 8, "height": 320},
-                "title": "Продажи",
-                "columns": ["region", "sales"],
-                "rowLimit": 25,
-                "hideIndex": True,
-            },
-            {
-                "id": "link-1",
-                "type": "page_link",
-                "pageId": "page-main",
-                "datasetId": None,
-                "order": 5,
-                "layout": {"width": 3, "height": 60},
-                "title": "Подробнее",
-                "targetPageId": "page-details",
-                "displayStyle": "button",
-            },
-        ])
+        schema["views"].extend(
+            [
+                {
+                    "id": "table-1",
+                    "type": "table",
+                    "pageId": "page-main",
+                    "datasetId": "dataset-1",
+                    "order": 4,
+                    "layout": {"width": 8, "height": 320},
+                    "title": "Продажи",
+                    "columns": ["region", "sales"],
+                    "rowLimit": 25,
+                    "hideIndex": True,
+                },
+                {
+                    "id": "link-1",
+                    "type": "page_link",
+                    "pageId": "page-main",
+                    "datasetId": None,
+                    "order": 5,
+                    "layout": {"width": 3, "height": 60},
+                    "title": "Подробнее",
+                    "targetPageId": "page-details",
+                    "displayStyle": "button",
+                },
+            ]
+        )
 
         validated = validate_dashboard_schema(schema)
 
@@ -158,23 +183,34 @@ class DashboardSchemaTests(unittest.TestCase):
             {"id": "page-main", "title": "Main", "order": 1},
             {"id": "page-details", "title": "Details", "order": 2},
         ]
-        schema["views"].extend([
-            {
-                "id": "pivot-1", "type": "table", "pageId": "page-main",
-                "datasetId": "dataset-1", "order": 4,
-                "layout": {"width": 6, "height": 320},
-                "tableMode": "pivot", "rowMode": "all",
-                "pivotIndex": "region", "pivotValue": "sales",
-                "pivotAggregation": "mean",
-            },
-            {
-                "id": "link-1", "type": "page_link", "pageId": "page-main",
-                "datasetId": None, "order": 5,
-                "layout": {"width": 2, "height": 60},
-                "targetPageId": "page-details", "buttonColor": "#2563eb",
-                "elementFontSize": 12,
-            },
-        ])
+        schema["views"].extend(
+            [
+                {
+                    "id": "pivot-1",
+                    "type": "table",
+                    "pageId": "page-main",
+                    "datasetId": "dataset-1",
+                    "order": 4,
+                    "layout": {"width": 6, "height": 320},
+                    "tableMode": "pivot",
+                    "rowMode": "all",
+                    "pivotIndex": "region",
+                    "pivotValue": "sales",
+                    "pivotAggregation": "mean",
+                },
+                {
+                    "id": "link-1",
+                    "type": "page_link",
+                    "pageId": "page-main",
+                    "datasetId": None,
+                    "order": 5,
+                    "layout": {"width": 2, "height": 60},
+                    "targetPageId": "page-details",
+                    "buttonColor": "#2563eb",
+                    "elementFontSize": 12,
+                },
+            ]
+        )
 
         validated = validate_dashboard_schema(schema)
 
@@ -185,16 +221,18 @@ class DashboardSchemaTests(unittest.TestCase):
 
     def test_rejects_navigation_to_unknown_target_page(self):
         schema = make_schema()
-        schema["views"].append({
-            "id": "link-1",
-            "type": "page_link",
-            "pageId": "page-main",
-            "order": 4,
-            "layout": {"width": 3, "height": 60},
-            "title": "Подробнее",
-            "targetPageId": "missing-page",
-            "displayStyle": "link",
-        })
+        schema["views"].append(
+            {
+                "id": "link-1",
+                "type": "page_link",
+                "pageId": "page-main",
+                "order": 4,
+                "layout": {"width": 3, "height": 60},
+                "title": "Подробнее",
+                "targetPageId": "missing-page",
+                "displayStyle": "link",
+            }
+        )
 
         with self.assertRaises(ValueError):
             validate_dashboard_schema(schema)
@@ -208,11 +246,13 @@ class DashboardSchemaTests(unittest.TestCase):
 
     def test_accepts_freeform_width_and_position(self):
         schema = make_schema()
-        schema["views"][0]["layout"].update({
-            "x": 5,
-            "y": 7,
-            "width": 5,
-        })
+        schema["views"][0]["layout"].update(
+            {
+                "x": 5,
+                "y": 7,
+                "width": 5,
+            }
+        )
 
         validated = validate_dashboard_schema(schema)
 
@@ -245,11 +285,13 @@ class DashboardSchemaTests(unittest.TestCase):
 
     def test_validates_gradient_palette(self):
         schema = make_schema()
-        schema["views"][0].update({
-            "type": "bar_chart",
-            "colorMode": "gradient",
-            "palette": ["#fbbf24", "#f97316", "#ef4444"],
-        })
+        schema["views"][0].update(
+            {
+                "type": "bar_chart",
+                "colorMode": "gradient",
+                "palette": ["#fbbf24", "#f97316", "#ef4444"],
+            }
+        )
 
         validated = validate_dashboard_schema(schema)
 
@@ -265,10 +307,12 @@ class DashboardSchemaTests(unittest.TestCase):
 
     def test_rejects_gradient_for_single_series_line_chart(self):
         schema = make_schema()
-        schema["views"][0].update({
-            "type": "line_chart",
-            "colorMode": "gradient",
-        })
+        schema["views"][0].update(
+            {
+                "type": "line_chart",
+                "colorMode": "gradient",
+            }
+        )
 
         with self.assertRaises(ValidationError):
             validate_dashboard_schema(schema)
@@ -291,47 +335,53 @@ class DashboardSchemaTests(unittest.TestCase):
         for control_type in ("range", "date", "toggle"):
             with self.subTest(control_type=control_type):
                 schema = make_schema()
-                schema["filters"].append({
-                    "id": f"control-{control_type}",
-                    "type": "data_control",
-                    "datasetId": "dataset-1",
-                    "order": 10,
-                    "layout": {"width": 4, "height": 80},
-                    "field": "sales",
-                    "controlType": control_type,
-                })
+                schema["filters"].append(
+                    {
+                        "id": f"control-{control_type}",
+                        "type": "data_control",
+                        "datasetId": "dataset-1",
+                        "order": 10,
+                        "layout": {"width": 4, "height": 80},
+                        "field": "sales",
+                        "controlType": control_type,
+                    }
+                )
 
                 validated = validate_dashboard_schema(schema)
                 self.assertEqual(validated["filters"][-1]["controlType"], control_type)
 
     def test_rejects_progress_with_non_increasing_range(self):
         schema = make_schema()
-        schema["views"].append({
-            "id": "progress-1",
-            "type": "progress",
-            "datasetId": "dataset-1",
-            "order": 4,
-            "layout": {"width": 4, "height": 80},
-            "field": "sales",
-            "minimum": 50,
-            "maximum": 50,
-        })
+        schema["views"].append(
+            {
+                "id": "progress-1",
+                "type": "progress",
+                "datasetId": "dataset-1",
+                "order": 4,
+                "layout": {"width": 4, "height": 80},
+                "field": "sales",
+                "minimum": 50,
+                "maximum": 50,
+            }
+        )
 
         with self.assertRaises(ValidationError):
             validate_dashboard_schema(schema)
 
     def test_rejects_pivot_table_without_required_fields(self):
         schema = make_schema()
-        schema["views"].append({
-            "id": "pivot-invalid",
-            "type": "table",
-            "datasetId": "dataset-1",
-            "order": 4,
-            "layout": {"width": 6, "height": 240},
-            "tableMode": "pivot",
-            "pivotIndex": "region",
-            "pivotValue": "",
-        })
+        schema["views"].append(
+            {
+                "id": "pivot-invalid",
+                "type": "table",
+                "datasetId": "dataset-1",
+                "order": 4,
+                "layout": {"width": 6, "height": 240},
+                "tableMode": "pivot",
+                "pivotIndex": "region",
+                "pivotValue": "",
+            }
+        )
 
         with self.assertRaises(ValidationError):
             validate_dashboard_schema(schema)
@@ -339,21 +389,23 @@ class DashboardSchemaTests(unittest.TestCase):
     def test_rejects_nested_groups_and_cross_page_parent(self):
         # Nested layout_group inside another layout_group is forbidden.
         nested_schema = make_schema()
-        nested_schema["views"].extend([
-            {
-                "id": "group-outer",
-                "type": "layout_group",
-                "order": 4,
-                "layout": {"width": 6, "height": 200},
-            },
-            {
-                "id": "group-inner",
-                "type": "layout_group",
-                "parentId": "group-outer",
-                "order": 5,
-                "layout": {"width": 6, "height": 120},
-            },
-        ])
+        nested_schema["views"].extend(
+            [
+                {
+                    "id": "group-outer",
+                    "type": "layout_group",
+                    "order": 4,
+                    "layout": {"width": 6, "height": 200},
+                },
+                {
+                    "id": "group-inner",
+                    "type": "layout_group",
+                    "parentId": "group-outer",
+                    "order": 5,
+                    "layout": {"width": 6, "height": 120},
+                },
+            ]
+        )
         with self.assertRaises(ValidationError):
             validate_dashboard_schema(nested_schema)
 
@@ -363,13 +415,15 @@ class DashboardSchemaTests(unittest.TestCase):
             {"id": "page-main", "title": "Main", "order": 1},
             {"id": "page-other", "title": "Other", "order": 2},
         ]
-        cross_page_schema["views"].append({
-            "id": "group-other",
-            "type": "layout_group",
-            "pageId": "page-other",
-            "order": 4,
-            "layout": {"width": 6, "height": 200},
-        })
+        cross_page_schema["views"].append(
+            {
+                "id": "group-other",
+                "type": "layout_group",
+                "pageId": "page-other",
+                "order": 4,
+                "layout": {"width": 6, "height": 200},
+            }
+        )
         cross_page_schema["views"][1]["parentId"] = "group-other"
 
         with self.assertRaises(ValidationError):
@@ -398,7 +452,9 @@ class DashboardSchemaTests(unittest.TestCase):
 
 class SchemaUtilsTests(unittest.TestCase):
     def test_gets_dashboard_title_and_fallback(self):
-        self.assertEqual(get_dashboard_title({"dashboard": {"title": "My Title"}}), "My Title")
+        self.assertEqual(
+            get_dashboard_title({"dashboard": {"title": "My Title"}}), "My Title"
+        )
         self.assertEqual(get_dashboard_title({}), "Untitled project")
 
     def test_formats_python_string_literal(self):
@@ -411,15 +467,17 @@ class SchemaUtilsTests(unittest.TestCase):
 
 class GeneratorTests(unittest.TestCase):
     def test_generated_dashboard_is_valid_python(self):
-        code = generate_streamlit_code(
-            validate_dashboard_schema(make_schema())
-        )
+        code = generate_streamlit_code(validate_dashboard_schema(make_schema()))
 
         compile(code, "generated_app.py", "exec")
         self.assertIn("@st.cache_data(show_spinner=False)", code)
-        self.assertIn("'height': 360", code)
-        self.assertIn("'color': '#818cf8'", code)
-        self.assertIn("render_multipage_dashboard(DASHBOARD_SCHEMA, datasets)", code)
+        self.assertIn("def load_sales()", code)
+        self.assertIn("color='#818cf8'", code)
+        self.assertIn("st.selectbox(", code)
+        self.assertIn("st.metric(", code)
+        self.assertIn("render_vega_chart(", code)
+        self.assertNotIn("DASHBOARD_SCHEMA", code)
+        self.assertNotIn("DATA_SOURCES", code)
 
     def test_generated_dashboard_with_excel_and_custom_delimiter_is_valid_python(self):
         schema = make_schema()
@@ -441,8 +499,8 @@ class GeneratorTests(unittest.TestCase):
         ]
         code = generate_streamlit_code(validate_dashboard_schema(schema))
         compile(code, "generated_app_excel.py", "exec")
-        self.assertIn("'sheetName': 'Лист2'", code)
-        self.assertIn("'delimiter': '\\t'", code)
+        self.assertIn("pd.read_excel(path, sheet_name='Лист2')", code)
+        self.assertIn("sep='\\t'", code)
 
     def test_generates_every_supported_chart_type(self):
         for chart_type in (
@@ -454,29 +512,29 @@ class GeneratorTests(unittest.TestCase):
             with self.subTest(chart_type=chart_type):
                 schema = make_schema()
                 schema["views"][0]["type"] = chart_type
-                code = generate_streamlit_code(
-                    validate_dashboard_schema(schema)
-                )
+                code = generate_streamlit_code(validate_dashboard_schema(schema))
 
                 compile(code, "generated_app.py", "exec")
-                self.assertIn(f"'type': '{chart_type}'", code)
+                self.assertIn(f"chart_type='{chart_type}'", code)
 
     def test_generates_text_component(self):
         schema = make_schema()
-        schema["views"].append({
-            "id": "text-1",
-            "type": "text",
-            "datasetId": None,
-            "order": 3,
-            "layout": {"width": 6, "height": 60},
-            "title": "",
-            "content": "Данные обновляются раз в неделю.",
-            "fontSize": 20,
-            "fontWeight": "bold",
-            "fontStyle": "italic",
-            "color": "#38bdf8",
-            "textAlign": "center",
-        })
+        schema["views"].append(
+            {
+                "id": "text-1",
+                "type": "text",
+                "datasetId": None,
+                "order": 3,
+                "layout": {"width": 6, "height": 60},
+                "title": "",
+                "content": "Данные обновляются раз в неделю.",
+                "fontSize": 20,
+                "fontWeight": "bold",
+                "fontStyle": "italic",
+                "color": "#38bdf8",
+                "textAlign": "center",
+            }
+        )
 
         validated_schema = validate_dashboard_schema(schema)
         code = generate_streamlit_code(validated_schema)
@@ -489,9 +547,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn("Данные обновляются раз в неделю.", code)
 
     def test_generated_native_filter_changes_selected_value(self):
-        code = generate_streamlit_code(
-            validate_dashboard_schema(make_schema())
-        )
+        code = generate_streamlit_code(validate_dashboard_schema(make_schema()))
 
         with tempfile.TemporaryDirectory() as directory:
             project_dir = Path(directory)
@@ -567,7 +623,9 @@ class GeneratorTests(unittest.TestCase):
             (project_dir / "app.py").write_text(code, encoding="utf-8")
 
             with pd.ExcelWriter(data_dir / "report.xlsx", engine="openpyxl") as writer:
-                pd.DataFrame({"amount": [1]}).to_excel(writer, sheet_name="Ignored", index=False)
+                pd.DataFrame({"amount": [1]}).to_excel(
+                    writer, sheet_name="Ignored", index=False
+                )
                 pd.DataFrame({"amount": [15, 25]}).to_excel(
                     writer,
                     sheet_name="TargetSheet",
@@ -591,30 +649,32 @@ class GeneratorTests(unittest.TestCase):
             {"id": "page-details", "title": "Детали", "order": 2},
         ]
         schema["views"][0]["pageId"] = "page-details"
-        schema["views"].extend([
-            {
-                "id": "table-1",
-                "type": "table",
-                "pageId": "page-main",
-                "datasetId": "dataset-1",
-                "order": 4,
-                "layout": {"width": 8, "height": 240},
-                "title": "Продажи",
-                "columns": ["region", "sales"],
-                "rowLimit": 10,
-                "hideIndex": True,
-            },
-            {
-                "id": "link-1",
-                "type": "page_link",
-                "pageId": "page-main",
-                "order": 5,
-                "layout": {"width": 3, "height": 60},
-                "title": "Подробнее",
-                "targetPageId": "page-details",
-                "displayStyle": "link",
-            },
-        ])
+        schema["views"].extend(
+            [
+                {
+                    "id": "table-1",
+                    "type": "table",
+                    "pageId": "page-main",
+                    "datasetId": "dataset-1",
+                    "order": 4,
+                    "layout": {"width": 8, "height": 240},
+                    "title": "Продажи",
+                    "columns": ["region", "sales"],
+                    "rowLimit": 10,
+                    "hideIndex": True,
+                },
+                {
+                    "id": "link-1",
+                    "type": "page_link",
+                    "pageId": "page-main",
+                    "order": 5,
+                    "layout": {"width": 3, "height": 60},
+                    "title": "Подробнее",
+                    "targetPageId": "page-details",
+                    "displayStyle": "link",
+                },
+            ]
+        )
         code = generate_streamlit_code(validate_dashboard_schema(schema))
 
         with tempfile.TemporaryDirectory() as directory:
@@ -632,23 +692,37 @@ class GeneratorTests(unittest.TestCase):
 
         self.assertEqual(len(app.exception), 0)
         self.assertEqual(len(app.dataframe), 1)
-        self.assertEqual(len(app.get('page_link')), 1)
+        self.assertEqual(len(app.get("page_link")), 1)
 
     def test_generated_tab_group_starts_with_multiple_children(self):
         schema = make_schema()
-        schema["views"].append({
-            "id": "tabs-1",
-            "type": "tab_group",
-            "pageId": "page-main",
-            "order": 10,
-            "layout": {"width": 12, "height": 360},
-            "tabs": [
-                {"id": "tab-1", "label": "Обзор продаж"},
-                {"id": "tab-2", "label": "Детали"},
-            ],
-        })
-        schema["views"][0].update({"parentId": "tabs-1", "tabId": "tab-1", "layout": {"width": 4, "height": 220}})
-        schema["views"][1].update({"parentId": "tabs-1", "tabId": "tab-1", "layout": {"width": 4, "height": 100}})
+        schema["views"].append(
+            {
+                "id": "tabs-1",
+                "type": "tab_group",
+                "pageId": "page-main",
+                "order": 10,
+                "layout": {"width": 12, "height": 360},
+                "tabs": [
+                    {"id": "tab-1", "label": "Обзор продаж"},
+                    {"id": "tab-2", "label": "Детали"},
+                ],
+            }
+        )
+        schema["views"][0].update(
+            {
+                "parentId": "tabs-1",
+                "tabId": "tab-1",
+                "layout": {"width": 4, "height": 220},
+            }
+        )
+        schema["views"][1].update(
+            {
+                "parentId": "tabs-1",
+                "tabId": "tab-1",
+                "layout": {"width": 4, "height": 100},
+            }
+        )
         code = generate_streamlit_code(validate_dashboard_schema(schema))
 
         with tempfile.TemporaryDirectory() as directory:
@@ -667,16 +741,16 @@ class GeneratorTests(unittest.TestCase):
 
     def test_generated_dashboard_executes_in_streamlit_bare_mode(self):
         schema = make_schema()
-        schema["views"][0].update({
-            "type": "bar_chart",
-            "colorMode": "gradient",
-            "palette": ["#fbbf24", "#f97316", "#ef4444"],
-            "sort": "desc",
-            "sortBy": "y",
-        })
-        code = generate_streamlit_code(
-            validate_dashboard_schema(schema)
+        schema["views"][0].update(
+            {
+                "type": "bar_chart",
+                "colorMode": "gradient",
+                "palette": ["#fbbf24", "#f97316", "#ef4444"],
+                "sort": "desc",
+                "sortBy": "y",
+            }
         )
+        code = generate_streamlit_code(validate_dashboard_schema(schema))
 
         with tempfile.TemporaryDirectory() as directory:
             project_dir = Path(directory)
@@ -726,9 +800,20 @@ class GeneratorTests(unittest.TestCase):
                     "encoding": None,
                     "sheetName": None,
                     "fields": [
-                        "order_id", "date", "month", "region", "category",
-                        "product", "channel", "customer_segment", "quantity",
-                        "unit_price", "discount", "revenue", "cost", "profit",
+                        "order_id",
+                        "date",
+                        "month",
+                        "region",
+                        "category",
+                        "product",
+                        "channel",
+                        "customer_segment",
+                        "quantity",
+                        "unit_price",
+                        "discount",
+                        "revenue",
+                        "cost",
+                        "profit",
                         "satisfaction_score",
                     ],
                 }
@@ -1176,19 +1261,23 @@ class GeneratorTests(unittest.TestCase):
         code = generate_streamlit_code(validated)
         compile(code, "showcase_app.py", "exec")
 
-        csv_content = "\n".join([
-            "order_id,date,month,region,category,product,channel,customer_segment,quantity,unit_price,discount,revenue,cost,profit,satisfaction_score",
-            "1,2026-01-10,2026-01,North,Electronics,Phone,Online,B2C,2,500,0,1000,600,400,4.8",
-            "2,2026-01-20,2026-01,North,Home,Lamp,Retail,B2C,1,200,0,200,120,80,4.5",
-            "3,2026-02-05,2026-02,South,Electronics,Laptop,Online,B2B,1,1800,0,1800,1100,700,4.9",
-        ])
+        csv_content = "\n".join(
+            [
+                "order_id,date,month,region,category,product,channel,customer_segment,quantity,unit_price,discount,revenue,cost,profit,satisfaction_score",
+                "1,2026-01-10,2026-01,North,Electronics,Phone,Online,B2C,2,500,0,1000,600,400,4.8",
+                "2,2026-01-20,2026-01,North,Home,Lamp,Retail,B2C,1,200,0,200,120,80,4.5",
+                "3,2026-02-05,2026-02,South,Electronics,Laptop,Online,B2B,1,1800,0,1800,1100,700,4.9",
+            ]
+        )
 
         with tempfile.TemporaryDirectory() as directory:
             project_dir = Path(directory)
             data_dir = project_dir / "data"
             data_dir.mkdir()
             (project_dir / "app.py").write_text(code, encoding="utf-8")
-            (data_dir / "dashboard_showcase.csv").write_text(csv_content, encoding="utf-8")
+            (data_dir / "dashboard_showcase.csv").write_text(
+                csv_content, encoding="utf-8"
+            )
 
             app = AppTest.from_file(project_dir / "app.py", default_timeout=20)
             app.run()
@@ -1217,21 +1306,78 @@ class GeneratorTests(unittest.TestCase):
             self.assertEqual(len(app.button), 1)
 
 
-# --- Runtime renderer (render_core) behavior ---
+# --- Runtime renderer behavior (app.domain.streamlit_components) ---
+
+
+def preview_ctx(dataframe=None, **overrides) -> PreviewContext:
+    return PreviewContext(
+        schema={},
+        datasets={},
+        filtered_datasets={},
+        source_df=dataframe,
+        filtered_df=dataframe,
+        **overrides,
+    )
+
+
+def _component_config(comp_type: str, config: dict) -> dict:
+    return {"id": f"{comp_type}-test", "type": comp_type, "order": 1, **config}
+
+
+def render_chart_preview(config: dict, dataframe, height: int) -> None:
+    component_registry.create(
+        {"id": "chart-test", "order": 1, **config}
+    ).render_preview(preview_ctx(dataframe, content_height=height))
+
+
+def render_table_preview(config: dict, dataframe, height: int) -> None:
+    TableComponent(_component_config("table", config)).render_preview(
+        preview_ctx(dataframe, content_height=height)
+    )
+
+
+def render_metric_preview(config: dict, dataframe) -> None:
+    MetricComponent(_component_config("metric", config)).render_preview(
+        preview_ctx(dataframe)
+    )
+
+
+def render_progress_preview(config: dict, dataframe) -> None:
+    ProgressComponent(_component_config("progress", config)).render_preview(
+        preview_ctx(dataframe)
+    )
+
+
+def render_text_preview(config: dict) -> None:
+    TextComponent(_component_config("text", config)).render_preview(preview_ctx())
+
+
+def render_data_control_preview(config: dict, dataframe) -> None:
+    DataControlFilterComponent(
+        _component_config("data_control", config)
+    ).render_preview(preview_ctx(dataframe))
+
+
+def grid_height(config: dict) -> int:
+    return component_grid_height(component_registry.create(config))
 
 
 class RuntimeRendererTests(unittest.TestCase):
     def test_chart_supports_the_same_field_on_both_axes(self):
         dataframe = pd.DataFrame({"price": [1, 2, 2, 3]})
-        plot_df, x_type = render_core.prepare_plot_frame({
-            "type": "area_chart",
-            "x": "price",
-            "y": "price",
-            "aggregation": "sum",
-            "sort": "asc",
-            "sortBy": "x",
-            "layout": {"width": 6, "height": 320},
-        }, dataframe)
+        plot_df, x_type = AreaChartComponent(
+            {
+                "id": "area-1",
+                "type": "area_chart",
+                "order": 1,
+                "x": "price",
+                "y": "price",
+                "aggregation": "sum",
+                "sort": "asc",
+                "sortBy": "x",
+                "layout": {"width": 6, "height": 320},
+            }
+        ).prepare_plot_frame(dataframe)
 
         self.assertEqual(x_type, "quantitative")
         self.assertEqual(plot_df["x"].tolist(), [1, 2, 3])
@@ -1241,6 +1387,7 @@ class RuntimeRendererTests(unittest.TestCase):
         component = {
             "id": "progress-1",
             "type": "progress",
+            "order": 1,
             "field": "value",
             "aggregation": "mean",
             "minimum": 0,
@@ -1249,8 +1396,8 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         dataframe = pd.DataFrame({"value": [20, 40]})
 
-        with patch.object(render_core.st, "progress") as progress_mock:
-            render_core.render_progress(component, dataframe)
+        with patch.object(st, "progress") as progress_mock:
+            render_progress_preview(component, dataframe)
 
         self.assertEqual(progress_mock.call_args.kwargs["width"], 280)
 
@@ -1258,6 +1405,7 @@ class RuntimeRendererTests(unittest.TestCase):
         component = {
             "id": "progress-1",
             "type": "progress",
+            "order": 1,
             "field": "value",
             "aggregation": "mean",
             "minimum": 10,
@@ -1265,11 +1413,25 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         dataframe = pd.DataFrame({"value": [10]})
 
+        # DTO validation rejects an empty range at component construction time.
+        with self.assertRaises(ValidationError):
+            ProgressComponent(component)
+
+        # Defense-in-depth runtime guard still warns if an unvalidated DTO slips through.
+        unvalidated_dto = ProgressDTO.model_construct(
+            id="progress-1",
+            type="progress",
+            order=1,
+            field="value",
+            aggregation="mean",
+            minimum=10,
+            maximum=10,
+        )
         with (
-            patch.object(render_core.st, "warning") as warning_mock,
-            patch.object(render_core.st, "progress") as progress_mock,
+            patch.object(st, "warning") as warning_mock,
+            patch.object(st, "progress") as progress_mock,
         ):
-            render_core.render_progress(component, dataframe)
+            ProgressComponent(unvalidated_dto).render_preview(preview_ctx(dataframe))
 
         warning_mock.assert_called_once()
         progress_mock.assert_not_called()
@@ -1278,6 +1440,7 @@ class RuntimeRendererTests(unittest.TestCase):
         component = {
             "id": "text-1",
             "type": "text",
+            "order": 1,
             "content": "Короткий текст",
             "heightMode": "auto",
             "showBorder": True,
@@ -1286,14 +1449,12 @@ class RuntimeRendererTests(unittest.TestCase):
         }
 
         with (
-            patch.object(render_core.st, "container") as container_mock,
-            patch.object(render_core, "render_text"),
+            patch.object(st, "container") as container_mock,
+            patch.object(TextComponent, "render_preview"),
         ):
-            render_core.render_component(
-                component,
-                None,
-                None,
-                container_height=200,
+            render_component_card(
+                component_registry.create(component),
+                preview_ctx(container_height=200),
             )
 
         self.assertEqual(container_mock.call_args.kwargs["height"], "content")
@@ -1311,11 +1472,12 @@ class RuntimeRendererTests(unittest.TestCase):
             "id": "page-link",
             "type": "page_link",
             "parentId": "navigation",
+            "targetPageId": "page-main",
             "order": 2,
             "elementTextColor": "#60a5fa",
             "layout": {"height": 60},
         }
-        style = render_core.dashboard_grid_style(
+        style = dashboard_grid_style(
             [{"x": 0, "y": 0, "w": 3, "h": 4, "component": group}],
             [group, link],
         )
@@ -1328,32 +1490,32 @@ class RuntimeRendererTests(unittest.TestCase):
         component = {
             "id": "link-1",
             "type": "page_link",
+            "order": 1,
+            "targetPageId": "page-main",
             "showBorder": True,
             "showBackground": True,
             "layout": {"height": 120},
         }
 
         with (
-            patch.object(render_core.st, "container") as container_mock,
-            patch.object(render_core, "render_page_link"),
+            patch.object(st, "container") as container_mock,
+            patch.object(PageLinkComponent, "render_preview"),
         ):
-            render_core.render_component(
-                component,
-                None,
-                None,
-                navigation_pages={},
-                grouped=True,
+            render_component_card(
+                component_registry.create(component),
+                preview_ctx(navigation_pages={}, grouped=True),
             )
 
         self.assertEqual(
             container_mock.call_args.kwargs["height"],
-            120 + render_core.CARD_CHROME_HEIGHT - 44,
+            120 + CARD_CHROME_HEIGHT - 44,
         )
 
     def test_page_link_does_not_create_a_visible_card(self):
         component = {
             "id": "link-1",
             "type": "page_link",
+            "order": 1,
             "title": "Подробнее",
             "targetPageId": "page-details",
             "displayStyle": "link",
@@ -1361,15 +1523,15 @@ class RuntimeRendererTests(unittest.TestCase):
         }
 
         with (
-            patch.object(render_core.st, "container") as container_mock,
-            patch.object(render_core, "render_page_link"),
+            patch.object(st, "container") as container_mock,
+            patch.object(PageLinkComponent, "render_preview"),
         ):
-            render_core.render_component(
-                component,
-                None,
-                None,
-                container_height=92,
-                navigation_pages={"page-details": object()},
+            render_component_card(
+                component_registry.create(component),
+                preview_ctx(
+                    container_height=92,
+                    navigation_pages={"page-details": object()},
+                ),
             )
 
         self.assertEqual(container_mock.call_args.kwargs["height"], 92)
@@ -1381,14 +1543,16 @@ class RuntimeRendererTests(unittest.TestCase):
             "rowLimit": 2,
             "hideIndex": True,
         }
-        dataframe = pd.DataFrame({
-            "region": ["A", "B", "C"],
-            "sales": [10, 20, 30],
-            "internal": [1, 2, 3],
-        })
+        dataframe = pd.DataFrame(
+            {
+                "region": ["A", "B", "C"],
+                "sales": [10, 20, 30],
+                "internal": [1, 2, 3],
+            }
+        )
 
-        with patch.object(render_core.st, "dataframe") as dataframe_mock:
-            render_core.render_table(component, dataframe, 220)
+        with patch.object(st, "dataframe") as dataframe_mock:
+            render_table_preview(component, dataframe, 220)
 
         rendered = dataframe_mock.call_args.args[0]
         self.assertEqual(list(rendered.columns), ["region", "sales"])
@@ -1399,55 +1563,66 @@ class RuntimeRendererTests(unittest.TestCase):
         component = {"columns": ["region"], "rowMode": "all", "rowLimit": 1}
         dataframe = pd.DataFrame({"region": ["A", "B", "C"]})
 
-        with patch.object(render_core.st, "dataframe") as dataframe_mock:
-            render_core.render_table(component, dataframe, 220)
+        with patch.object(st, "dataframe") as dataframe_mock:
+            render_table_preview(component, dataframe, 220)
 
         self.assertEqual(len(dataframe_mock.call_args.args[0]), 3)
 
     def test_table_renderer_builds_pivot_table(self):
         component = {
-            "tableMode": "pivot", "rowMode": "all",
-            "pivotIndex": "region", "pivotValue": "sales",
+            "tableMode": "pivot",
+            "rowMode": "all",
+            "pivotIndex": "region",
+            "pivotValue": "sales",
             "pivotAggregation": "sum",
         }
-        dataframe = pd.DataFrame({
-            "region": ["A", "A", "B"],
-            "sales": [10, 15, 20],
-        })
+        dataframe = pd.DataFrame(
+            {
+                "region": ["A", "A", "B"],
+                "sales": [10, 15, 20],
+            }
+        )
 
-        with patch.object(render_core.st, "dataframe") as dataframe_mock:
-            render_core.render_table(component, dataframe, 220)
+        with patch.object(st, "dataframe") as dataframe_mock:
+            render_table_preview(component, dataframe, 220)
 
         rendered = dataframe_mock.call_args.args[0]
-        self.assertEqual(rendered.to_dict("records"), [
-            {"region": "A", "sales": 25},
-            {"region": "B", "sales": 20},
-        ])
+        self.assertEqual(
+            rendered.to_dict("records"),
+            [
+                {"region": "A", "sales": 25},
+                {"region": "B", "sales": 20},
+            ],
+        )
 
     def test_multiselect_filter_accepts_multiple_values(self):
         schema = {
-            "filters": [{
-                "id": "filter-1",
-                "type": "selectbox",
-                "field": "region",
-                "widget": "multiselect",
-                "datasetId": "dataset-1",
-                "order": 1,
-            }],
+            "filters": [
+                {
+                    "id": "filter-1",
+                    "type": "selectbox",
+                    "field": "region",
+                    "widget": "multiselect",
+                    "datasetId": "dataset-1",
+                    "order": 1,
+                }
+            ],
         }
         datasets = {
-            "dataset-1": pd.DataFrame({
-                "region": ["A", "B", "C"],
-                "sales": [10, 20, 30],
-            }),
+            "dataset-1": pd.DataFrame(
+                {
+                    "region": ["A", "B", "C"],
+                    "sales": [10, 20, 30],
+                }
+            ),
         }
 
         with patch.object(
-            render_core,
-            "selected_filter_value",
+            SelectboxFilterComponent,
+            "selected_value",
             return_value=["A", "C"],
         ):
-            filtered = render_core.apply_filters(schema, datasets)
+            filtered = apply_filters(schema, datasets)
 
         self.assertEqual(filtered["dataset-1"]["region"].tolist(), ["A", "C"])
 
@@ -1460,8 +1635,8 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         dataframe = pd.DataFrame({"sales": [10, 20]})
 
-        with patch.object(render_core.st, "metric") as metric_mock:
-            render_core.render_metric(component, dataframe)
+        with patch.object(st, "metric") as metric_mock:
+            render_metric_preview(component, dataframe)
 
         metric_mock.assert_called_once_with(
             label="Продажи",
@@ -1481,8 +1656,8 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         dataframe = pd.DataFrame({"sales": [10, 20]})
 
-        with patch.object(render_core.st, "metric") as metric_mock:
-            render_core.render_metric(component, dataframe)
+        with patch.object(st, "metric") as metric_mock:
+            render_metric_preview(component, dataframe)
 
         self.assertEqual(metric_mock.call_args.kwargs["label"], "sales")
         self.assertEqual(
@@ -1499,38 +1674,85 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         dataframe = pd.DataFrame({"sales": [10, 20]})
 
-        with patch.object(render_core.st, "metric") as metric_mock:
-            render_core.render_metric(component, dataframe)
+        with patch.object(st, "metric") as metric_mock:
+            render_metric_preview(component, dataframe)
 
         self.assertEqual(metric_mock.call_args.kwargs["help"], "Сумма за период")
 
     def test_compact_components_use_shorter_grid_rows(self):
-        metric = {"type": "metric", "layout": {"height": 140}}
-        text = {"type": "text", "layout": {"height": 60}}
-        selectbox = {"type": "selectbox", "layout": {"height": 80}}
+        metric = {
+            "id": "metric-1",
+            "type": "metric",
+            "order": 1,
+            "field": "sales",
+            "layout": {"height": 140},
+        }
+        text = {
+            "id": "text-1",
+            "type": "text",
+            "order": 2,
+            "content": "Короткий текст",
+            "layout": {"height": 60},
+        }
+        selectbox = {
+            "id": "selectbox-1",
+            "type": "selectbox",
+            "order": 3,
+            "field": "region",
+            "layout": {"height": 80},
+        }
 
-        self.assertEqual(render_core.grid_height(metric), 6)
-        self.assertEqual(render_core.grid_height(text), 2)
-        self.assertEqual(render_core.grid_height(selectbox), 4)
+        self.assertEqual(grid_height(metric), 6)
+        self.assertEqual(grid_height(text), 2)
+        self.assertEqual(grid_height(selectbox), 4)
 
     def test_manually_resized_text_keeps_fixed_height(self):
         text = {
+            "id": "text-1",
             "type": "text",
+            "order": 1,
+            "content": "Короткий текст",
             "heightMode": "fixed",
             "layout": {"height": 160},
         }
 
-        self.assertEqual(render_core.grid_height(text), 6)
+        self.assertEqual(grid_height(text), 6)
 
     def test_renderer_keeps_editor_grid_coordinates(self):
         components = [
-            {"type": "metric", "order": 1, "layout": {"x": 0, "y": 0, "width": 3, "height": 140}},
-            {"type": "bar_chart", "order": 2, "layout": {"x": 0, "y": 7, "width": 3, "height": 248}},
-            {"type": "line_chart", "order": 3, "layout": {"x": 3, "y": 0, "width": 6, "height": 320}},
-            {"type": "text", "order": 4, "layout": {"x": 3, "y": 12, "width": 6, "height": 60}},
+            {
+                "id": "metric-1",
+                "type": "metric",
+                "order": 1,
+                "field": "sales",
+                "layout": {"x": 0, "y": 0, "width": 3, "height": 140},
+            },
+            {
+                "id": "bar-1",
+                "type": "bar_chart",
+                "order": 2,
+                "x": "region",
+                "y": "sales",
+                "layout": {"x": 0, "y": 7, "width": 3, "height": 248},
+            },
+            {
+                "id": "line-1",
+                "type": "line_chart",
+                "order": 3,
+                "x": "date",
+                "y": "sales",
+                "layout": {"x": 3, "y": 0, "width": 6, "height": 320},
+            },
+            {
+                "id": "text-1",
+                "type": "text",
+                "order": 4,
+                "content": "Короткий текст",
+                "layout": {"x": 3, "y": 12, "width": 6, "height": 60},
+            },
         ]
 
-        metric, bar, line, text = render_core.pack_components(components)
+        metric, bar, line, text = pack_components(components)
 
         self.assertEqual((metric["y"], metric["h"]), (0, 6))
         self.assertEqual((bar["y"], bar["h"]), (7, 13))
@@ -1548,8 +1770,8 @@ class RuntimeRendererTests(unittest.TestCase):
             "textAlign": "center",
         }
 
-        with patch.object(render_core.st, "markdown") as markdown_mock:
-            render_core.render_text(component)
+        with patch.object(st, "markdown") as markdown_mock:
+            render_text_preview(component)
 
         rendered_html = markdown_mock.call_args_list[1].args[0]
         self.assertIn("font-size: 20px", rendered_html)
@@ -1564,8 +1786,8 @@ class RuntimeRendererTests(unittest.TestCase):
             "content": "Обычный текст",
         }
 
-        with patch.object(render_core.st, "markdown") as markdown_mock:
-            render_core.render_text(component)
+        with patch.object(st, "markdown") as markdown_mock:
+            render_text_preview(component)
 
         self.assertEqual(markdown_mock.call_args_list[0].args[0], "**Комментарий**")
         self.assertEqual(markdown_mock.call_args_list[1].args[0], "Обычный текст")
@@ -1576,11 +1798,15 @@ class RuntimeRendererTests(unittest.TestCase):
 
     # --- Data transformations (prepare_chart_data & calculate_metric) ---
 
-    def test_prepare_chart_data_supports_all_aggregations_sorting_and_dirty_numbers(self):
-        dataframe = pd.DataFrame({
-            "region": ["A", "A", "B"],
-            "sales": ["10", "15,5", "1 000"],
-        })
+    def test_prepare_chart_data_supports_all_aggregations_sorting_and_dirty_numbers(
+        self,
+    ):
+        dataframe = pd.DataFrame(
+            {
+                "region": ["A", "A", "B"],
+                "sales": ["10", "15,5", "1 000"],
+            }
+        )
         expected_by_agg = {
             "sum": [25.5, 1000.0],
             "mean": [12.75, 1000.0],
@@ -1590,7 +1816,7 @@ class RuntimeRendererTests(unittest.TestCase):
         }
         for aggregation, expected in expected_by_agg.items():
             with self.subTest(aggregation=aggregation):
-                result = render_core.prepare_chart_data(
+                result = prepare_chart_data(
                     dataframe,
                     "region",
                     "sales",
@@ -1601,7 +1827,7 @@ class RuntimeRendererTests(unittest.TestCase):
                 self.assertEqual(result["region"].tolist(), ["A", "B"])
                 self.assertEqual(result["sales"].tolist(), expected)
 
-        sorted_by_y = render_core.prepare_chart_data(
+        sorted_by_y = prepare_chart_data(
             dataframe,
             "region",
             "sales",
@@ -1612,11 +1838,13 @@ class RuntimeRendererTests(unittest.TestCase):
         self.assertEqual(sorted_by_y["region"].tolist(), ["B", "A"])
 
         # Count works on non-numeric string columns.
-        non_numeric = pd.DataFrame({
-            "region": ["A", "A", "B"],
-            "order": ["first", "second", "third"],
-        })
-        counted = render_core.prepare_chart_data(
+        non_numeric = pd.DataFrame(
+            {
+                "region": ["A", "A", "B"],
+                "order": ["first", "second", "third"],
+            }
+        )
+        counted = prepare_chart_data(
             non_numeric,
             "region",
             "order",
@@ -1626,27 +1854,27 @@ class RuntimeRendererTests(unittest.TestCase):
         self.assertEqual(counted["order"].tolist(), [2, 1])
 
         with self.assertRaises(KeyError):
-            render_core.prepare_chart_data(dataframe, "missing", "sales")
+            prepare_chart_data(dataframe, "missing", "sales")
         with self.assertRaises(ValueError):
-            render_core.prepare_chart_data(dataframe, "region", "sales", aggregation="median")
+            prepare_chart_data(dataframe, "region", "sales", aggregation="median")
 
     def test_calculate_metric_supports_all_aggregations_and_invalid_values(self):
         dataframe = pd.DataFrame({"value": ["10", "20,5", "1 000", None, "bad"]})
 
-        self.assertEqual(render_core.calculate_metric(dataframe, "value", "sum"), 1030.5)
-        self.assertEqual(render_core.calculate_metric(dataframe, "value", "mean"), 343.5)
-        self.assertEqual(render_core.calculate_metric(dataframe, "value", "min"), 10)
-        self.assertEqual(render_core.calculate_metric(dataframe, "value", "max"), 1000)
+        self.assertEqual(calculate_metric(dataframe, "value", "sum"), 1030.5)
+        self.assertEqual(calculate_metric(dataframe, "value", "mean"), 343.5)
+        self.assertEqual(calculate_metric(dataframe, "value", "min"), 10)
+        self.assertEqual(calculate_metric(dataframe, "value", "max"), 1000)
         # Count follows pandas semantics: every non-null source cell counts.
-        self.assertEqual(render_core.calculate_metric(dataframe, "value", "count"), 4)
+        self.assertEqual(calculate_metric(dataframe, "value", "count"), 4)
 
         all_invalid = pd.DataFrame({"value": [None, "", "bad"]})
-        self.assertEqual(render_core.calculate_metric(all_invalid, "value", "sum"), 0)
+        self.assertEqual(calculate_metric(all_invalid, "value", "sum"), 0)
 
         with self.assertRaises(KeyError):
-            render_core.calculate_metric(dataframe, "missing", "sum")
+            calculate_metric(dataframe, "missing", "sum")
         with self.assertRaises(ValueError):
-            render_core.calculate_metric(dataframe, "value", "none")
+            calculate_metric(dataframe, "value", "none")
 
     # --- Data controls and filter scoping ---
 
@@ -1691,12 +1919,14 @@ class RuntimeRendererTests(unittest.TestCase):
             ]
         }
         datasets = {
-            "ds-1": pd.DataFrame({
-                "region": ["A", "B", "C", "D"],
-                "sales": [5, 25, 50, 150],
-                "dt": ["2026-01-01", "2026-01-10", "2026-01-15", "2026-02-01"],
-                "active": [True, False, True, True],
-            }),
+            "ds-1": pd.DataFrame(
+                {
+                    "region": ["A", "B", "C", "D"],
+                    "sales": [5, 25, 50, 150],
+                    "dt": ["2026-01-01", "2026-01-10", "2026-01-15", "2026-02-01"],
+                    "active": [True, False, True, True],
+                }
+            ),
             "ds-2": pd.DataFrame({"other": [1, 2, 3]}),
         }
         fake_state = {
@@ -1707,41 +1937,55 @@ class RuntimeRendererTests(unittest.TestCase):
             "builder_filter_other_page_filter": "A",
         }
 
-        with patch.object(render_core.st, "session_state", fake_state):
-            filtered = render_core.apply_filters(schema, datasets, page_id="page-main")
+        with patch.object(st, "session_state", fake_state):
+            filtered = apply_filters(schema, datasets, page_id="page-main")
 
         # Only row "C" satisfies 10<=sales<=100, date in [Jan 5..20], and active=True.
         self.assertEqual(filtered["ds-1"]["region"].tolist(), ["C"])
         # Unrelated dataset must remain untouched.
         self.assertEqual(filtered["ds-2"]["other"].tolist(), [1, 2, 3])
 
-    def test_render_data_control_dispatches_to_native_widgets_and_warns_on_missing_field(self):
-        dataframe = pd.DataFrame({
-            "sales": [10, 50],
-            "dt": ["2026-01-01", "2026-01-10"],
-            "active": [True, False],
-        })
+    def test_render_data_control_dispatches_to_native_widgets_and_warns_on_missing_field(
+        self,
+    ):
+        dataframe = pd.DataFrame(
+            {
+                "sales": [10, 50],
+                "dt": ["2026-01-01", "2026-01-10"],
+                "active": [True, False],
+            }
+        )
 
         with (
-            patch.object(render_core.st, "session_state", {}),
-            patch.object(render_core.st, "slider") as slider_mock,
-            patch.object(render_core.st, "date_input") as date_mock,
-            patch.object(render_core.st, "toggle") as toggle_mock,
-            patch.object(render_core.st, "warning") as warning_mock,
+            patch.object(st, "session_state", {}),
+            patch.object(st, "slider") as slider_mock,
+            patch.object(st, "date_input") as date_mock,
+            patch.object(st, "toggle") as toggle_mock,
+            patch.object(st, "warning") as warning_mock,
         ):
-            render_core.render_data_control(
-                {"id": "c1", "field": "sales", "controlType": "range", "title": "Sales"},
+            render_data_control_preview(
+                {
+                    "id": "c1",
+                    "field": "sales",
+                    "controlType": "range",
+                    "title": "Sales",
+                },
                 dataframe,
             )
-            render_core.render_data_control(
+            render_data_control_preview(
                 {"id": "c2", "field": "dt", "controlType": "date", "title": "Period"},
                 dataframe,
             )
-            render_core.render_data_control(
-                {"id": "c3", "field": "active", "controlType": "toggle", "title": "Active"},
+            render_data_control_preview(
+                {
+                    "id": "c3",
+                    "field": "active",
+                    "controlType": "toggle",
+                    "title": "Active",
+                },
                 dataframe,
             )
-            render_core.render_data_control(
+            render_data_control_preview(
                 {"id": "c4", "field": "missing", "controlType": "range"},
                 dataframe,
             )
@@ -1754,15 +1998,17 @@ class RuntimeRendererTests(unittest.TestCase):
     # --- Chart Vega-Lite specs, helpers, and safe fallbacks ---
 
     def test_render_chart_builds_vega_lite_spec_for_palettes_and_hover_layers(self):
-        dataframe = pd.DataFrame({
-            "date": ["2026-01-01", "2026-01-02"],
-            "region": ["A", "B"],
-            "sales": [10, 25],
-        })
+        dataframe = pd.DataFrame(
+            {
+                "date": ["2026-01-01", "2026-01-02"],
+                "region": ["A", "B"],
+                "sales": [10, 25],
+            }
+        )
 
         # Bar chart with gradient palette uses quantitative y color scale.
-        with patch.object(render_core.st, "vega_lite_chart") as chart_mock:
-            render_core.render_chart(
+        with patch.object(st, "vega_lite_chart") as chart_mock:
+            render_chart_preview(
                 {
                     "type": "bar_chart",
                     "x": "region",
@@ -1777,11 +2023,13 @@ class RuntimeRendererTests(unittest.TestCase):
         bar_spec = chart_mock.call_args.args[1]
         self.assertEqual(bar_spec["mark"]["type"], "bar")
         self.assertEqual(bar_spec["encoding"]["color"]["field"], "y")
-        self.assertEqual(bar_spec["encoding"]["color"]["scale"]["range"], ["#fbbf24", "#ef4444"])
+        self.assertEqual(
+            bar_spec["encoding"]["color"]["scale"]["range"], ["#fbbf24", "#ef4444"]
+        )
 
         # Bar chart with categorical palette maps colors by label.
-        with patch.object(render_core.st, "vega_lite_chart") as chart_mock:
-            render_core.render_chart(
+        with patch.object(st, "vega_lite_chart") as chart_mock:
+            render_chart_preview(
                 {
                     "type": "bar_chart",
                     "x": "region",
@@ -1798,8 +2046,8 @@ class RuntimeRendererTests(unittest.TestCase):
         self.assertEqual(cat_spec["encoding"]["color"]["type"], "nominal")
 
         # Line chart builds layered hover rule + highlighted point.
-        with patch.object(render_core.st, "vega_lite_chart") as chart_mock:
-            render_core.render_chart(
+        with patch.object(st, "vega_lite_chart") as chart_mock:
+            render_chart_preview(
                 {
                     "type": "line_chart",
                     "x": "date",
@@ -1815,8 +2063,8 @@ class RuntimeRendererTests(unittest.TestCase):
         self.assertEqual(line_spec["layer"][0]["encoding"]["x"]["type"], "temporal")
 
         # Scatter plot uses layered hover point overlay.
-        with patch.object(render_core.st, "vega_lite_chart") as chart_mock:
-            render_core.render_chart(
+        with patch.object(st, "vega_lite_chart") as chart_mock:
+            render_chart_preview(
                 {
                     "type": "scatter_plot",
                     "x": "sales",
@@ -1836,10 +2084,10 @@ class RuntimeRendererTests(unittest.TestCase):
         dataframe = pd.DataFrame({"region": ["A"], "sales": [10]})
 
         with (
-            patch.object(render_core.st, "warning") as warning_mock,
-            patch.object(render_core.st, "vega_lite_chart") as chart_mock,
+            patch.object(st, "warning") as warning_mock,
+            patch.object(st, "vega_lite_chart") as chart_mock,
         ):
-            render_core.render_chart(
+            render_chart_preview(
                 {"type": "bar_chart", "x": "missing", "y": "sales"},
                 dataframe,
                 260,
@@ -1847,12 +2095,14 @@ class RuntimeRendererTests(unittest.TestCase):
         warning_mock.assert_called_once()
         chart_mock.assert_not_called()
 
-        empty_df = pd.DataFrame({"region": pd.Series(dtype="object"), "sales": pd.Series(dtype="float64")})
+        empty_df = pd.DataFrame(
+            {"region": pd.Series(dtype="object"), "sales": pd.Series(dtype="float64")}
+        )
         with (
-            patch.object(render_core.st, "info") as info_mock,
-            patch.object(render_core.st, "vega_lite_chart") as chart_mock,
+            patch.object(st, "info") as info_mock,
+            patch.object(st, "vega_lite_chart") as chart_mock,
         ):
-            render_core.render_chart(
+            render_chart_preview(
                 {"type": "bar_chart", "x": "region", "y": "sales"},
                 empty_df,
                 260,
@@ -1862,19 +2112,26 @@ class RuntimeRendererTests(unittest.TestCase):
 
     def test_axis_tick_values_downsample_and_state_key_helpers(self):
         values = [f"2026-01-{day:02d}" for day in range(1, 32)]
-        ticks = render_core.axis_tick_values(values, 6)
+        ticks = axis_tick_values(values, 6)
         self.assertEqual(len(ticks), 6)
         self.assertEqual(ticks[0], "2026-01-01")
         self.assertEqual(ticks[-1], "2026-01-31")
 
         large_df = pd.DataFrame({"x": list(range(100))})
-        sampled = render_core.downsample_frame(large_df, 10)
+        sampled = downsample_frame(large_df, 10)
         self.assertEqual(len(sampled), 10)
         self.assertEqual(sampled["x"].iloc[0], 0)
         self.assertEqual(sampled["x"].iloc[-1], 99)
 
         self.assertEqual(
-            render_core.component_state_key({"id": "selectbox-123-abc"}),
+            SelectboxFilterComponent(
+                {
+                    "id": "selectbox-123-abc",
+                    "type": "selectbox",
+                    "order": 1,
+                    "field": "region",
+                }
+            ).state_key(),
             "builder_filter_selectbox_123_abc",
         )
 

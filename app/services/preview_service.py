@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from app.domain.datasets import dataset_registry
-from app.schemas.dashboard import validate_dashboard_schema
+from app.schemas.dashboard import DashboardSchema, validate_dashboard_schema
 from app.services.dataset_service import get_dataset_meta, get_dataset_path
 from app.services import dataset_service
 
@@ -37,8 +37,7 @@ class PreviewService:
             os.getenv("PREVIEW_SESSION_TTL_SECONDS", "1800")
         )
         self._public_url = (
-            public_url
-            or os.getenv("PREVIEW_PUBLIC_URL", "http://localhost:8501")
+            public_url or os.getenv("PREVIEW_PUBLIC_URL", "http://localhost:8501")
         ).rstrip("/")
         self._sql_cache_ttl_seconds = max(
             0,
@@ -50,7 +49,11 @@ class PreviewService:
             ),
         )
 
-    def create_preview(self, user_id: str, schema: dict) -> dict:
+    def create_preview(
+        self,
+        user_id: str,
+        schema: DashboardSchema | dict,
+    ) -> dict:
         validated_schema = validate_dashboard_schema(schema)
         session_id = str(uuid.uuid4())
         datasets_paths, snapshot_dir = self._resolve_datasets_paths(
@@ -78,7 +81,7 @@ class PreviewService:
         self,
         session_id: str,
         user_id: str,
-        schema: dict,
+        schema: DashboardSchema | dict,
     ) -> dict:
         validated_schema = validate_dashboard_schema(schema)
 
@@ -99,14 +102,16 @@ class PreviewService:
                 session = self._get_owned_session(session_id, user_id)
                 previous_snapshot_dir = session.get("snapshotDir")
 
-                session.update({
-                    "schema": validated_schema,
-                    "datasetsPaths": datasets_paths,
-                    "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
-                    "updatedAt": datetime.now(UTC).isoformat(),
-                    "revision": session["revision"] + 1,
-                    "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
-                })
+                session.update(
+                    {
+                        "schema": validated_schema,
+                        "datasetsPaths": datasets_paths,
+                        "snapshotDir": str(snapshot_dir) if snapshot_dir else None,
+                        "updatedAt": datetime.now(UTC).isoformat(),
+                        "revision": session["revision"] + 1,
+                        "expiresAtMonotonic": time.monotonic() + self._ttl_seconds,
+                    }
+                )
                 response = self._build_client_response(session_id)
         except Exception:
             if snapshot_dir:
@@ -167,9 +172,7 @@ class PreviewService:
         return dataset_path
 
     def _snapshot_cache_path(self, user_id: str, dataset_id: str) -> Path:
-        cache_key = hashlib.sha256(
-            f"{user_id}:{dataset_id}".encode()
-        ).hexdigest()
+        cache_key = hashlib.sha256(f"{user_id}:{dataset_id}".encode()).hexdigest()
         return PREVIEW_DATA_DIR / "cache" / f"{cache_key}.csv"
 
     def invalidate_dataset_snapshot(self, user_id: str, dataset_id: str) -> None:
@@ -362,11 +365,13 @@ class PreviewService:
 
     def _build_client_response(self, session_id: str) -> dict:
         session = self._sessions[session_id]
-        query = urlencode({
-            "session_id": session_id,
-            "revision": session["revision"],
-            "embed": "true",
-        })
+        query = urlencode(
+            {
+                "session_id": session_id,
+                "revision": session["revision"],
+                "embed": "true",
+            }
+        )
 
         return {
             "sessionId": session_id,

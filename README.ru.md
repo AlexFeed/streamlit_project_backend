@@ -150,7 +150,7 @@ UI Builder → Dashboard Schema v2 (JSON)
         │                   ↓
         │            Pydantic Validation + Native Export Renderer
         │                   ↓
-        │            ZIP (app.py + data/* + requirements.txt + run_local.bat/sh)
+        │            ZIP (app.py + styles.css + data/* + requirements.txt + run_local.bat/sh)
         │
         ├──────────────▶ /projects API (CRUD)
         │                   ↓
@@ -172,8 +172,8 @@ Pydantic Validation (app/schemas/dashboard.py)
         ↓
 Backend Renderers (app/services/renderers/) & Utils (app/utils/)
         ↓
- ├── render_core.py    → единое ядро отрисовки (CSS Grid 12 col + Vega-Lite)
- ├── export_render.py  → сборка автономного app.py для ZIP-архива
+ ├── app/domain/streamlit_components/ → классы компонентов + движок раскладки (CSS Grid 12 col + Vega-Lite), общий для предпросмотра и экспорта
+ ├── export_render.py  → генерация чистого app.py + styles.css для ZIP-архива
  └── preview_render.py → предпросмотр дашборда на движке Streamlit (порт 8501)
 ```
 
@@ -880,7 +880,7 @@ dashboard_project.zip
 Краткое резюме контракта:
 * **13 типов компонентов:** фильтры (`selectbox`, `data_control`), графики на Vega-Lite (`line_chart`, `bar_chart`, `area_chart`, `scatter_plot`), показатели (`metric`, `progress`), таблицы (`table` в режимах `data` и `pivot`), текст (`text`), навигация (`page_link`) и контейнеры (`layout_group`, `tab_group`).
 * **Раскладка и многостраничность:** 12-колоночная сетка (`x`, `y`, `width`, `height`), страницы (`pages`, `pageId`) и вложенность в контейнеры/вкладки (`parentId`, `tabId`).
-* **Обработка данных и оформление:** агрегации (`none`, `sum`, `mean`, `count`, `min`, `max`), сортировка (`sort`, `sortBy`), цветовые режимы (`solid`, `gradient`, `categorical` + `palette`) и настройки карточек/осей (`ComponentBase`, `axisLabel*`, `axisTitle*`).
+* **Обработка данных и оформление:** агрегации (`none`, `sum`, `mean`, `count`, `min`, `max`), сортировка (`sort`, `sortBy`), цветовые режимы (`solid`, `gradient`, `categorical` + `palette`) и настройки карточек/осей (`BaseComponentDTO`, `axisLabel*`, `axisTitle*`).
 
 ---
 
@@ -895,12 +895,39 @@ app/
 │   ├── preview_routes.py         → CRUD /preview
 │   └── generate_routes.py        → POST /generate (сборка ZIP-архива)
 ├── domain/
-│   └── datasets/
-│       ├── base_dataset.py       → базовые классы BaseDataset и FileDataset, определение типов колонок
-│       ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, автоопределение кодировки
-│       ├── excel_dataset.py      → ExcelDataset для книг Excel и инспекции листов
-│       ├── sql_dataset.py        → адаптер таблиц на базе SQLAlchemy
-│       └── dataset_registry.py   → DatasetRegistry для выбора формата/расширения и зависимостей экспорта
+│   ├── datasets/
+│   │   ├── base_dataset.py       → базовые классы BaseDataset и FileDataset, определение типов колонок
+│   │   ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, автоопределение кодировки
+│   │   ├── excel_dataset.py      → ExcelDataset для книг Excel и инспекции листов
+│   │   ├── sql_dataset.py        → адаптер таблиц на базе SQLAlchemy
+│   │   └── dataset_registry.py   → DatasetRegistry для выбора формата/расширения и зависимостей экспорта
+│   └── streamlit_components/
+│       ├── base_dto.py           → LayoutDTO, BaseComponentDTO, общие литералы и константы сетки
+│       ├── base_component.py     → контракты BaseComponent и BaseCompactComponent (DTO-валидация, render_preview, generate_code, automatic_height)
+│       ├── contexts.py           → PreviewContext (живой предпросмотр) и ExportContext (генерация кода)
+│       ├── data_helpers.py       → pandas / Vega-Lite хелперы и tree-shaken хелперы для экспортируемого app.py
+│       ├── layout_engine.py      → раскладка сетки, генерация CSS, применение фильтров, отрисовка дашборда и мультистраничности
+│       ├── registry.py           → ComponentRegistry и синглтон component_registry со всеми встроенными компонентами
+│       ├── filters/
+│       │   ├── base_filter.py          → BaseFilterComponent — общая база всех фильтров
+│       │   ├── selectbox_filter.py     → SelectboxFilterDTO, SelectboxFilterComponent (selectbox/radio/segmented/pills/multiselect)
+│       │   └── data_control_filter.py  → DataControlFilterDTO, DataControlFilterComponent (диапазон/дата/переключатель)
+│       ├── charts/
+│       │   ├── base_chart.py     → BaseChartDTO, BaseChartComponent (общая агрегация, сортировка, Vega-Lite спецификация)
+│       │   ├── line_chart.py     → LineChartDTO, LineChartComponent
+│       │   ├── bar_chart.py      → BarChartDTO, BarChartComponent
+│       │   ├── area_chart.py     → AreaChartDTO, AreaChartComponent
+│       │   └── scatter_plot.py   → ScatterPlotDTO, ScatterPlotComponent
+│       ├── widgets/
+│       │   ├── metric.py         → MetricDTO, MetricComponent (st.metric)
+│       │   ├── progress.py       → ProgressDTO, ProgressComponent (st.progress)
+│       │   ├── table.py          → TableDTO, TableComponent (обычная и сводная таблицы)
+│       │   ├── text.py           → TextDTO, TextComponent (стилизованный текстовый блок)
+│       │   └── page_link.py      → PageLinkDTO, PageLinkComponent (навигация между страницами)
+│       └── containers/
+│           ├── base_container.py → BaseContainerComponent для компонентов с вложенными элементами
+│           ├── layout_group.py   → LayoutGroupDTO, LayoutGroupComponent (горизонтальная/вертикальная группа)
+│           └── tab_group.py      → TabGroupDTO, TabGroupComponent (st.tabs)
 ├── schemas/
 │   └── dashboard.py              → Pydantic v2 модели и валидация Dashboard Schema v2
 ├── utils/
@@ -915,8 +942,7 @@ app/
     ├── preview_runtime_service.py→ фоновый запуск процесса Streamlit (порт 8501)
     ├── generator_service.py      → точка входа генератора кода
     └── renderers/
-        ├── render_core.py        → единое ядро отрисовки дашборда (CSS Grid 12 col + Vega-Lite)
-        ├── export_render.py      → упаковка кода в автономный app.py для ZIP-архива
+        ├── export_render.py      → генерация чистого развёрнутого кода app.py и styles.css для ZIP-архива
         └── preview_render.py     → Streamlit-приложение для встроенного предпросмотра дашборда
 ```
 

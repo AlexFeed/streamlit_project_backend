@@ -170,13 +170,21 @@ class BaseDataset(ABC):
 
     @classmethod
     @abstractmethod
-    def export_loader_lines(cls) -> list[str]:
-        """Return body lines for loading this format inside exported app.py.
+    def export_direct_loader_lines(
+        cls,
+        source: dict[str, Any],
+        data_dir_var: str = "DATA_DIR",
+    ) -> list[str]:
+        """Return readable body lines for a dedicated cached loader function in ``app.py``.
 
-        Variables available in scope: `source` (dict) and `data_dir` (Path).
+        Subclasses implement this to emit direct ``pd.read_csv`` / ``pd.read_excel`` calls.
+
+        Args:
+            source: Sanitized export data source metadata dictionary.
+            data_dir_var: Name of the ``Path`` variable pointing to the exported ``data/`` directory.
 
         Returns:
-            List of Python statement lines to embed in the generated loader function.
+            List of Python statement lines for the generated loader function body.
         """
 
 

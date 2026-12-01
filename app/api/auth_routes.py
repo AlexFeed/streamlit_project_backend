@@ -33,13 +33,21 @@ def register(payload: RegisterPayload):
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
+
 @router.post("/token")
 async def login(form_data: Annotated[OAuth2PasswordRequestForm, Depends()]):
     # In this case form_data.username stores the user's email
-    return auth_service.login_user(email=form_data.username, password=form_data.password)
+    return auth_service.login_user(
+        email=form_data.username, password=form_data.password
+    )
+
 
 @router.get("/me", response_model=auth_service.User)
-def auth_me(current_user: Annotated[auth_service.User, Depends(auth_service.get_current_active_user)]):
+def auth_me(
+    current_user: Annotated[
+        auth_service.User, Depends(auth_service.get_current_active_user)
+    ],
+):
     return current_user
 
 

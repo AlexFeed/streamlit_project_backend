@@ -56,9 +56,8 @@ def _validate_preview_image(value: object) -> str | None:
     except (ValueError, binascii.Error) as error:
         raise ValueError("Preview image is not a valid base64 data URL") from error
 
-    if (
-        len(image_bytes) > MAX_PREVIEW_IMAGE_BYTES
-        or not image_bytes.startswith(expected_signature)
+    if len(image_bytes) > MAX_PREVIEW_IMAGE_BYTES or not image_bytes.startswith(
+        expected_signature
     ):
         raise ValueError("Preview image is invalid or too large")
 
@@ -68,9 +67,7 @@ def _validate_preview_image(value: object) -> str | None:
 def _project_preview_image(project: dict) -> str | None:
     editor_state = project.get("editorState")
     nested_preview = (
-        editor_state.get("previewImage")
-        if isinstance(editor_state, dict)
-        else None
+        editor_state.get("previewImage") if isinstance(editor_state, dict) else None
     )
     return project.get("previewImage") or nested_preview
 
@@ -88,9 +85,7 @@ def create_project(user_id: str, payload: dict) -> dict:
         payload.get("previewImage")
         if "previewImage" in payload
         else (
-            editor_state.get("previewImage")
-            if isinstance(editor_state, dict)
-            else None
+            editor_state.get("previewImage") if isinstance(editor_state, dict) else None
         )
     )
     if preview_image and isinstance(editor_state, dict):
@@ -155,9 +150,7 @@ def update_project(user_id: str, project_id: str, payload: dict) -> dict | None:
         and isinstance(project["editorState"], dict)
         and "previewImage" in project["editorState"]
     ):
-        preview_image = _validate_preview_image(
-            project["editorState"]["previewImage"]
-        )
+        preview_image = _validate_preview_image(project["editorState"]["previewImage"])
     else:
         preview_image = _project_preview_image(project)
 
@@ -172,11 +165,7 @@ def update_project(user_id: str, project_id: str, payload: dict) -> dict | None:
 
     if "schema" in payload:
         schema = payload["schema"]
-        project["schema"] = (
-            validate_dashboard_schema(schema)
-            if schema
-            else None
-        )
+        project["schema"] = validate_dashboard_schema(schema) if schema else None
 
     project["updatedAt"] = _now()
 
@@ -207,19 +196,21 @@ def list_projects(user_id: str) -> list[dict]:
             project = json.load(f)
 
         datasets = project.get("datasets") or []
-        dataset_names = ", ".join(
-            ds.get("name") for ds in datasets if ds.get("name")
-        ) or None
+        dataset_names = (
+            ", ".join(ds.get("name") for ds in datasets if ds.get("name")) or None
+        )
 
-        projects.append({
-            "id": project.get("id"),
-            "title": project.get("title", "Untitled dashboard"),
-            "description": project.get("description", ""),
-            "datasetName": dataset_names,
-            "previewImage": _project_preview_image(project),
-            "createdAt": project.get("createdAt"),
-            "updatedAt": project.get("updatedAt"),
-        })
+        projects.append(
+            {
+                "id": project.get("id"),
+                "title": project.get("title", "Untitled dashboard"),
+                "description": project.get("description", ""),
+                "datasetName": dataset_names,
+                "previewImage": _project_preview_image(project),
+                "createdAt": project.get("createdAt"),
+                "updatedAt": project.get("updatedAt"),
+            }
+        )
 
     return sorted(
         projects,

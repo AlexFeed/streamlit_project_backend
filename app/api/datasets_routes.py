@@ -171,12 +171,14 @@ def delete_sql_connection(
 # CRUD REQUESTS FOR WORKING WITH DATASETS
 @router.post("/upload")
 def upload_dataset(
-        current_user: Annotated[auth_service.User, Depends(auth_service.get_current_active_user)],
-        dataset: UploadFile = File(...),
-        name: Annotated[str | None, Form()] = None,
-        delimiter: Annotated[str | None, Form()] = None,
-        encoding: Annotated[str | None, Form()] = None,
-        sheet_name: Annotated[str | None, Form(alias="sheetName")] = None,
+    current_user: Annotated[
+        auth_service.User, Depends(auth_service.get_current_active_user)
+    ],
+    dataset: UploadFile = File(...),
+    name: Annotated[str | None, Form()] = None,
+    delimiter: Annotated[str | None, Form()] = None,
+    encoding: Annotated[str | None, Form()] = None,
+    sheet_name: Annotated[str | None, Form(alias="sheetName")] = None,
 ):
     try:
         return dataset_service.save_dataset(
@@ -190,16 +192,18 @@ def upload_dataset(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Failed to save dataset: {error}") from error
+        raise HTTPException(
+            status_code=500, detail=f"Failed to save dataset: {error}"
+        ) from error
 
 
 @router.get("/{dataset_id}")
 def get_dataset(
-        dataset_id: str,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
+    dataset_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
 ):
     meta = dataset_service.get_dataset_meta(current_user.id, dataset_id)
 
@@ -211,12 +215,12 @@ def get_dataset(
 
 @router.get("/{dataset_id}/preview")
 def get_dataset_preview(
-        dataset_id: str,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
-        limit: int = Query(default=10000, ge=1, le=10000),
+    dataset_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
+    limit: int = Query(default=10000, ge=1, le=10000),
 ):
     try:
         preview = dataset_service.get_dataset_preview(
@@ -237,11 +241,11 @@ def get_dataset_preview(
 
 @router.delete("/{dataset_id}")
 def delete_dataset(
-        dataset_id: str,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
+    dataset_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
 ):
     deleted = dataset_service.delete_dataset(current_user.id, dataset_id)
 
@@ -250,15 +254,18 @@ def delete_dataset(
 
     return {"deleted": True}
 
+
 # Load all sheets from an Excel file
-@router.post("/inspect-sheets", dependencies=[Depends(auth_service.get_current_active_user)])
-def inspect_sheets(
-        file: UploadFile = File(...)
-):
+@router.post(
+    "/inspect-sheets", dependencies=[Depends(auth_service.get_current_active_user)]
+)
+def inspect_sheets(file: UploadFile = File(...)):
     try:
         sheets = dataset_service.inspect_excel_sheets(file)
         return {"sheets": sheets}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     except Exception as error:
-        raise HTTPException(status_code=500, detail=f"Failed to read Excel workbook: {error}") from error
+        raise HTTPException(
+            status_code=500, detail=f"Failed to read Excel workbook: {error}"
+        ) from error
