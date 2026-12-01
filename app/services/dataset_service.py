@@ -177,8 +177,7 @@ def get_dataset_preview(
     meta_dict = meta or {}
     fields = meta_dict.get("fields") or [str(col) for col in dataframe.columns]
     field_types = meta_dict.get("fieldTypes") or {
-        str(field): infer_field_type(dataframe[field])
-        for field in dataframe.columns
+        str(field): infer_field_type(dataframe[field]) for field in dataframe.columns
     }
     return {
         "datasetId": dataset_id,
@@ -280,7 +279,9 @@ def preview_sql_table(
     )
     return {
         "fields": [str(column) for column in dataframe.columns],
-        "rows": json.loads(dataframe.to_json(orient="records", date_format="iso") or "[]"),
+        "rows": json.loads(
+            dataframe.to_json(orient="records", date_format="iso") or "[]"
+        ),
         "returnedRows": len(dataframe),
     }
 
@@ -291,7 +292,7 @@ def _connection_has_datasets(user_id: str, connection_id: str) -> bool:
         for meta_path in user_dir.glob("*/meta.json"):
             try:
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+            except OSError, json.JSONDecodeError:
                 continue
             if (
                 meta.get("format") == "sql"

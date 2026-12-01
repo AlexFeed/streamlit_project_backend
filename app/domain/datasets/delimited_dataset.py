@@ -163,18 +163,34 @@ class DelimitedDataset(FileDataset):
         }
 
     @classmethod
-    def export_loader_lines(cls) -> list[str]:
-        """Return generated Python lines for reading delimited files in exported app.py.
+    def export_direct_loader_lines(
+        cls,
+        source: dict[str, Any],
+        data_dir_var: str = "DATA_DIR",
+    ) -> list[str]:
+        """Return direct ``pd.read_csv`` lines for a standalone cached loader in ``app.py``.
+
+        Args:
+            source: Sanitized export data source metadata (name, delimiter, encoding).
+            data_dir_var: Name of the ``Path`` variable pointing to the exported ``data/`` directory.
 
         Returns:
-            List of Python statement lines that load the CSV/TSV file with pandas.
+            List of Python statement lines that resolve the file path and call ``pd.read_csv``.
         """
+        filename = source.get("name") or "data.csv"
+        sep = source.get("delimiter") or cls.default_delimiter
+        encoding = source.get("encoding")
+        args = ["path"]
+        if sep != ",":
+            args.append(f"sep={sep!r}")
+        if encoding:
+            args.append(f"encoding={encoding!r}")
+        args.append("low_memory=False")
         return [
-            "path = data_dir / source['name']",
+            f"path = {data_dir_var} / {filename!r}",
             "if not path.exists():",
             "    raise FileNotFoundError(f'Data file not found: {path}')",
-            f"sep = source.get('delimiter') or {cls.default_delimiter!r}",
-            "return pd.read_csv(path, sep=sep, encoding=source.get('encoding'), low_memory=False)",
+            f"return pd.read_csv({', '.join(args)})",
         ]
 
 

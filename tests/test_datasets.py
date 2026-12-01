@@ -474,8 +474,15 @@ class DatasetRegistryTests(unittest.TestCase):
                 }
 
             @classmethod
-            def export_loader_lines(cls) -> list[str]:
+            def export_direct_loader_lines(
+                cls,
+                source: dict,
+                data_dir_var: str = "DATA_DIR",
+            ) -> list[str]:
+                del data_dir_var
                 return [
+                    f"source = {cls.build_export_source(source)!r}",
+                    "del source",
                     "return pd.DataFrame({'region': ['North'], 'sales': [10]})",
                 ]
 
@@ -619,7 +626,12 @@ class DatasetRegistryTests(unittest.TestCase):
                 return frame.head(nrows) if nrows is not None else frame
 
             @classmethod
-            def export_loader_lines(cls) -> list[str]:
+            def export_direct_loader_lines(
+                cls,
+                source: dict,
+                data_dir_var: str = "DATA_DIR",
+            ) -> list[str]:
+                del source, data_dir_var
                 return ["return pd.DataFrame()"]
 
         registry = DatasetRegistry()
@@ -701,13 +713,16 @@ class DatasetRegistryTests(unittest.TestCase):
             export_as_csv_snapshot: ClassVar[bool] = True
 
             def read_dataframe(self, nrows: int | None = None) -> pd.DataFrame:
-                frame = pd.DataFrame(
-                    {"region": ["North", "South"], "sales": [10, 25]}
-                )
+                frame = pd.DataFrame({"region": ["North", "South"], "sales": [10, 25]})
                 return frame.head(nrows) if nrows is not None else frame
 
             @classmethod
-            def export_loader_lines(cls) -> list[str]:
+            def export_direct_loader_lines(
+                cls,
+                source: dict,
+                data_dir_var: str = "DATA_DIR",
+            ) -> list[str]:
+                del source, data_dir_var
                 return ["raise ValueError('Must be snapshotted before export')"]
 
         registry = DatasetRegistry()

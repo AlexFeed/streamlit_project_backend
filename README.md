@@ -150,7 +150,7 @@ UI Builder → Dashboard Schema v2 (JSON)
         │                   ↓
         │            Pydantic Validation + Native Export Renderer
         │                   ↓
-        │            ZIP (app.py + data/* + requirements.txt + run_local.bat/sh)
+        │            ZIP (app.py + styles.css + data/* + requirements.txt + run_local.bat/sh)
         │
         ├──────────────▶ /projects API (CRUD)
         │                   ↓
@@ -172,8 +172,8 @@ Pydantic Validation (app/schemas/dashboard.py)
         ↓
 Backend Renderers (app/services/renderers/) & Utils (app/utils/)
         ↓
- ├── render_core.py    → shared rendering core (12-col CSS Grid + Vega-Lite)
- ├── export_render.py  → packages standalone app.py for ZIP archive
+ ├── app/domain/streamlit_components/ → component classes + layout engine (12-col CSS Grid + Vega-Lite), shared by preview and export
+ ├── export_render.py  → emits clean app.py code + styles.css for ZIP archive
  └── preview_render.py → renders live dashboard preview on Streamlit (port 8501)
 ```
 
@@ -875,7 +875,7 @@ The complete schema specification, integrity rules, and all model fields are doc
 Contract summary:
 * **13 component types:** filters (`selectbox`, `data_control`), Vega-Lite charts (`line_chart`, `bar_chart`, `area_chart`, `scatter_plot`), indicators (`metric`, `progress`), tables (`table` in `data` and `pivot` modes), text (`text`), navigation (`page_link`), and containers (`layout_group`, `tab_group`).
 * **Layout & multi-page support:** 12-column grid (`x`, `y`, `width`, `height`), pages (`pages`, `pageId`), and nesting inside containers/tabs (`parentId`, `tabId`).
-* **Data processing & styling:** aggregations (`none`, `sum`, `mean`, `count`, `min`, `max`), sorting (`sort`, `sortBy`), color modes (`solid`, `gradient`, `categorical` + `palette`), and card/axis options (`ComponentBase`, `axisLabel*`, `axisTitle*`).
+* **Data processing & styling:** aggregations (`none`, `sum`, `mean`, `count`, `min`, `max`), sorting (`sort`, `sortBy`), color modes (`solid`, `gradient`, `categorical` + `palette`), and card/axis options (`BaseComponentDTO`, `axisLabel*`, `axisTitle*`).
 
 ---
 
@@ -890,12 +890,39 @@ app/
 │   ├── preview_routes.py         → CRUD /preview
 │   └── generate_routes.py        → POST /generate (ZIP archive builder)
 ├── domain/
-│   └── datasets/
-│       ├── base_dataset.py       → BaseDataset & FileDataset contracts, field type inference
-│       ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, encoding auto-detection
-│       ├── excel_dataset.py      → ExcelDataset workbook reader and sheet inspection
-│       ├── sql_dataset.py        → SQLAlchemy-backed table dataset adapter
-│       └── dataset_registry.py   → DatasetRegistry format/extension resolution and export requirements
+│   ├── datasets/
+│   │   ├── base_dataset.py       → BaseDataset & FileDataset contracts, field type inference
+│   │   ├── delimited_dataset.py  → DelimitedDataset, CsvDataset, TsvDataset, encoding auto-detection
+│   │   ├── excel_dataset.py      → ExcelDataset workbook reader and sheet inspection
+│   │   ├── sql_dataset.py        → SQLAlchemy-backed table dataset adapter
+│   │   └── dataset_registry.py   → DatasetRegistry format/extension resolution and export requirements
+│   └── streamlit_components/
+│       ├── base_dto.py           → LayoutDTO, BaseComponentDTO, shared literals and grid constants
+│       ├── base_component.py     → BaseComponent and BaseCompactComponent contracts (DTO validation, render_preview, generate_code, automatic_height)
+│       ├── contexts.py           → PreviewContext (live preview) and ExportContext (code generation)
+│       ├── data_helpers.py       → pandas / Vega-Lite helpers and tree-shaken helpers for exported app.py
+│       ├── layout_engine.py      → grid packing, CSS generation, filter application, dashboard and multipage rendering
+│       ├── registry.py           → ComponentRegistry and the component_registry singleton with all built-in components
+│       ├── filters/
+│       │   ├── base_filter.py          → BaseFilterComponent shared by all filters
+│       │   ├── selectbox_filter.py     → SelectboxFilterDTO, SelectboxFilterComponent (selectbox/radio/segmented/pills/multiselect)
+│       │   └── data_control_filter.py  → DataControlFilterDTO, DataControlFilterComponent (range/date/toggle)
+│       ├── charts/
+│       │   ├── base_chart.py     → BaseChartDTO, BaseChartComponent (shared aggregation, sorting, Vega-Lite spec)
+│       │   ├── line_chart.py     → LineChartDTO, LineChartComponent
+│       │   ├── bar_chart.py      → BarChartDTO, BarChartComponent
+│       │   ├── area_chart.py     → AreaChartDTO, AreaChartComponent
+│       │   └── scatter_plot.py   → ScatterPlotDTO, ScatterPlotComponent
+│       ├── widgets/
+│       │   ├── metric.py         → MetricDTO, MetricComponent (st.metric)
+│       │   ├── progress.py       → ProgressDTO, ProgressComponent (st.progress)
+│       │   ├── table.py          → TableDTO, TableComponent (plain and pivot tables)
+│       │   ├── text.py           → TextDTO, TextComponent (styled text block)
+│       │   └── page_link.py      → PageLinkDTO, PageLinkComponent (multipage navigation)
+│       └── containers/
+│           ├── base_container.py → BaseContainerComponent for components with children
+│           ├── layout_group.py   → LayoutGroupDTO, LayoutGroupComponent (horizontal/vertical group)
+│           └── tab_group.py      → TabGroupDTO, TabGroupComponent (st.tabs)
 ├── schemas/
 │   └── dashboard.py              → Pydantic v2 models & Dashboard Schema v2 validation
 ├── utils/
@@ -910,8 +937,7 @@ app/
     ├── preview_runtime_service.py→ background Streamlit process runner (port 8501)
     ├── generator_service.py      → code generator entry point
     └── renderers/
-        ├── render_core.py        → shared dashboard rendering core (12-col CSS Grid + Vega-Lite)
-        ├── export_render.py      → packages standalone app.py for ZIP archive
+        ├── export_render.py      → emits clean unrolled app.py code and styles.css for the ZIP archive
         └── preview_render.py     → Streamlit application for built-in dashboard preview
 ```
 

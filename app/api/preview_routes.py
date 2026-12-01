@@ -14,16 +14,16 @@ router = APIRouter(prefix="/preview")
 
 @router.post("")
 def create_preview(
-        payload: DashboardSchemaPayload,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
+    payload: DashboardSchemaPayload,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
 ):
     try:
         return preview_service.create_preview(
             user_id=current_user.id,
-            schema=payload.dashboard_schema.model_dump(by_alias=True),
+            schema=payload.dashboard_schema,
         )
     except SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -33,18 +33,18 @@ def create_preview(
 
 @router.put("/{session_id}")
 def update_preview(
-        session_id: str,
-        payload: DashboardSchemaPayload,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
+    session_id: str,
+    payload: DashboardSchemaPayload,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
 ):
     try:
         return preview_service.update_preview(
             session_id=session_id,
             user_id=current_user.id,
-            schema=payload.dashboard_schema.model_dump(by_alias=True),
+            schema=payload.dashboard_schema,
         )
     except SQLCredentialsConfigurationError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -66,11 +66,11 @@ def get_preview(session_id: str):
 
 @router.delete("/{session_id}")
 def delete_preview(
-        session_id: str,
-        current_user: Annotated[
-            auth_service.User,
-            Depends(auth_service.get_current_active_user),
-        ],
+    session_id: str,
+    current_user: Annotated[
+        auth_service.User,
+        Depends(auth_service.get_current_active_user),
+    ],
 ):
     try:
         return preview_service.delete_preview(session_id, current_user.id)

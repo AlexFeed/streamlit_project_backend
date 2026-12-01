@@ -121,6 +121,7 @@ class GenerateZipRouteTests(unittest.TestCase):
                 names,
                 {
                     "app.py",
+                    "styles.css",
                     "data/sales.csv",
                     "requirements.txt",
                     "README.md",
@@ -130,6 +131,14 @@ class GenerateZipRouteTests(unittest.TestCase):
             )
             app_code = archive.read("app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
+            self.assertNotIn("DASHBOARD_SCHEMA", app_code)
+            self.assertNotIn("DATA_SOURCES", app_code)
+            self.assertIn(
+                "pd.read_csv(path, encoding='utf-8', low_memory=False)", app_code
+            )
+            styles_css = archive.read("styles.css").decode("utf-8")
+            self.assertIn(".stApp", styles_css)
+            self.assertIn(".st-key-dashboard_grid", styles_css)
             self.assertEqual(archive.read("data/sales.csv"), csv_bytes)
 
             requirements = archive.read("requirements.txt").decode("utf-8")
@@ -172,11 +181,12 @@ class GenerateZipRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.content), "r") as archive:
             self.assertIn("data/report.xlsx", archive.namelist())
+            self.assertIn("styles.css", archive.namelist())
             requirements = archive.read("requirements.txt").decode("utf-8")
             self.assertIn("openpyxl", requirements)
             app_code = archive.read("app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
-            self.assertIn("'sheetName': 'Details'", app_code)
+            self.assertIn("pd.read_excel(path, sheet_name='Details')", app_code)
 
     def test_export_preserves_saved_metadata_when_request_omits_format_and_options(
         self,
@@ -224,10 +234,9 @@ class GenerateZipRouteTests(unittest.TestCase):
             self.assertIn("openpyxl", requirements)
             app_code = archive.read("app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
-            self.assertIn("pd.read_excel", app_code)
-            self.assertIn("'sheetName': 'Details'", app_code)
-            self.assertIn("'delimiter': ';'", app_code)
-            self.assertIn("'encoding': 'cp1251'", app_code)
+            self.assertIn("pd.read_excel(path, sheet_name='Details')", app_code)
+            self.assertIn("sep=';'", app_code)
+            self.assertIn("encoding='cp1251'", app_code)
 
     def test_disambiguates_duplicate_dataset_filenames_in_zip(self):
         first = self._save_csv("user-1", "sales.csv", b"region,sales\nA,10\n")

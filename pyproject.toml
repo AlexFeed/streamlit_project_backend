@@ -17,4 +17,3 @@ extend-immutable-calls = [
 pythonVersion = "3.14"
 typeCheckingMode = "basic"
 include = ["app", "tests"]
-extraPaths = ["app/services/renderers"]

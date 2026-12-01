@@ -60,9 +60,8 @@ class SQLCredentialsConfigurationError(RuntimeError):
 
 def _classify_sql_error(error: SQLAlchemyError) -> str:
     original_error = getattr(error, "orig", error)
-    sqlstate = (
-        getattr(original_error, "sqlstate", None)
-        or getattr(original_error, "pgcode", None)
+    sqlstate = getattr(original_error, "sqlstate", None) or getattr(
+        original_error, "pgcode", None
     )
     message = str(original_error).lower()
     if sqlstate == "42501" or "permission denied" in message:
@@ -73,7 +72,10 @@ def _classify_sql_error(error: SQLAlchemyError) -> str:
         or "undefined table" in message
     ):
         return "sql_table_unavailable"
-    if "password authentication failed" in message or "authentication failed" in message:
+    if (
+        "password authentication failed" in message
+        or "authentication failed" in message
+    ):
         return "sql_authentication_failed"
     if isinstance(error, OperationalError):
         return "sql_connection_unavailable"
@@ -263,7 +265,10 @@ def _build_engine(config: dict[str, Any]) -> Engine:
         raise SQLConnectionError(f"Unsupported SQL dialect: {dialect}")
 
     required = ("host", "database", "username", "password")
-    if any(not isinstance(config.get(field), str) or not config[field] for field in required):
+    if any(
+        not isinstance(config.get(field), str) or not config[field]
+        for field in required
+    ):
         raise SQLConnectionError("Host, database, username, and password are required")
 
     try:
@@ -481,7 +486,9 @@ def create_connection(
                     target.write(chunk)
             with database_path.open("rb") as database:
                 if database.read(16) != b"SQLite format 3\x00":
-                    raise SQLConnectionError("The uploaded file is not a SQLite database")
+                    raise SQLConnectionError(
+                        "The uploaded file is not a SQLite database"
+                    )
             stored_config["databasePath"] = str(database_path.resolve())
 
         engine = _build_engine(stored_config)

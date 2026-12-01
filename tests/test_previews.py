@@ -474,7 +474,10 @@ class PreviewRenderTests(unittest.TestCase):
                 # Omit `format` on the Excel source to ensure preview_render resolves by file extension.
                 schema = {
                     "version": 2,
-                    "dashboard": {"title": "Live Preview Test", "grid": {"columns": 12}},
+                    "dashboard": {
+                        "title": "Live Preview Test",
+                        "grid": {"columns": 12},
+                    },
                     "dataSources": [
                         {
                             "type": "backend_dataset",

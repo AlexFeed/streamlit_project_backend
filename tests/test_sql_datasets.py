@@ -185,12 +185,7 @@ class SQLDatasetTests(unittest.TestCase):
         deleted = owner.delete(f"/datasets/{dataset['datasetId']}")
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(
-            (
-                self.root
-                / "connections"
-                / "user-1"
-                / connection["connectionId"]
-            ).exists()
+            (self.root / "connections" / "user-1" / connection["connectionId"]).exists()
         )
 
     def test_table_list_and_small_preview_are_cached(self):
@@ -239,12 +234,8 @@ class SQLDatasetTests(unittest.TestCase):
             self.assertEqual(dataset_response.status_code, 200, dataset_response.text)
             dataset_id = dataset_response.json()["datasetId"]
 
-            first_preview = client.get(
-                f"/datasets/{dataset_id}/preview?limit=1"
-            )
-            second_preview = client.get(
-                f"/datasets/{dataset_id}/preview?limit=1"
-            )
+            first_preview = client.get(f"/datasets/{dataset_id}/preview?limit=1")
+            second_preview = client.get(f"/datasets/{dataset_id}/preview?limit=1")
             self.assertEqual(first_preview.status_code, 200, first_preview.text)
             self.assertEqual(second_preview.status_code, 200, second_preview.text)
             self.assertEqual(first_preview.json(), second_preview.json())
@@ -280,9 +271,7 @@ class SQLDatasetTests(unittest.TestCase):
     def test_sql_table_preview_reports_rows_and_actionable_error_codes(self):
         client = self._client("user-1")
         connection = self._connect_sqlite(client).json()
-        endpoint = (
-            f"/datasets/sql/connections/{connection['connectionId']}/preview"
-        )
+        endpoint = f"/datasets/sql/connections/{connection['connectionId']}/preview"
 
         preview = client.post(endpoint, json={"table": "sales"})
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -501,7 +490,9 @@ class SQLDatasetTests(unittest.TestCase):
         opened = dataset_registry.open(meta=dataset_meta)
         self.assertIsInstance(opened, SQLDataset)
         dataframe = opened.read_dataframe(nrows=1)
-        self.assertEqual(dataframe.to_dict(orient="records"), [{"region": "North", "sales": 10}])
+        self.assertEqual(
+            dataframe.to_dict(orient="records"), [{"region": "North", "sales": 10}]
+        )
 
         # Authenticated user_id passed to get_dataset_dataframe overrides userId in meta.json
         tampered_meta = {**dataset_meta, "userId": "other-user"}
@@ -559,7 +550,9 @@ class SQLDatasetTests(unittest.TestCase):
         recreated = preview_svc.create_preview("user-1", schema)
         preview_svc.delete_preview(recreated["sessionId"], "user-1")
         self.assertTrue(snapshot_path.exists())
-        self.assertEqual(client.delete(f"/datasets/{dataset['datasetId']}").status_code, 200)
+        self.assertEqual(
+            client.delete(f"/datasets/{dataset['datasetId']}").status_code, 200
+        )
         self.assertFalse(snapshot_path.exists())
 
     def test_full_table_read_rejects_tables_exceeding_row_limit(self):
@@ -608,7 +601,9 @@ class SQLDatasetTests(unittest.TestCase):
         )
         with patch.dict(os.environ, {"ALLOW_PRIVATE_SQL_HOSTS": ""}):
             for host in blocked_hosts:
-                with self.assertRaises(sql_connection_service.SQLConnectionError) as ctx:
+                with self.assertRaises(
+                    sql_connection_service.SQLConnectionError
+                ) as ctx:
                     sql_connection_service._build_engine({**base_config, "host": host})
                 self.assertEqual(ctx.exception.code, "sql_connection_unavailable")
 
@@ -617,7 +612,9 @@ class SQLDatasetTests(unittest.TestCase):
                 "getaddrinfo",
                 return_value=[(2, 1, 6, "", ("127.0.0.1", 5432))],
             ):
-                with self.assertRaises(sql_connection_service.SQLConnectionError) as ctx:
+                with self.assertRaises(
+                    sql_connection_service.SQLConnectionError
+                ) as ctx:
                     sql_connection_service._build_engine(
                         {**base_config, "host": "internal.local"}
                     )
@@ -643,7 +640,9 @@ class SQLDatasetTests(unittest.TestCase):
             response = self._connect_sqlite(client)
             self.assertEqual(response.status_code, 503)
 
-    def test_oversized_sql_snapshot_uses_session_dir_and_cleans_up_on_update_and_delete(self):
+    def test_oversized_sql_snapshot_uses_session_dir_and_cleans_up_on_update_and_delete(
+        self,
+    ):
         client = self._client("user-1")
         connection = self._connect_sqlite(client).json()
         dataset = client.post(
@@ -669,7 +668,9 @@ class SQLDatasetTests(unittest.TestCase):
             )
             self.assertEqual(updated["revision"], 2)
             second_preview = preview_svc.get_preview(created["sessionId"])
-            second_snapshot = Path(second_preview["datasetsPaths"][dataset["datasetId"]])
+            second_snapshot = Path(
+                second_preview["datasetsPaths"][dataset["datasetId"]]
+            )
             second_session_dir = second_snapshot.parent
 
             self.assertFalse(first_session_dir.exists())
@@ -727,7 +728,9 @@ class SQLDatasetTests(unittest.TestCase):
         # 3. Direct quoted SELECT reads tables with spaces/quotes without reflection
         quoted_db_path = self.root / "quoted.sqlite"
         sqlite_conn = sqlite3.connect(quoted_db_path)
-        sqlite_conn.execute('CREATE TABLE "my ""sales"" table" (region TEXT, amount INTEGER)')
+        sqlite_conn.execute(
+            'CREATE TABLE "my ""sales"" table" (region TEXT, amount INTEGER)'
+        )
         sqlite_conn.execute('INSERT INTO "my ""sales"" table" VALUES (\'East\', 42)')
         sqlite_conn.commit()
         sqlite_conn.close()

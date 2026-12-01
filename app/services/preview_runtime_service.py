@@ -11,11 +11,7 @@ class PreviewRuntimeService:
         self.port = int(os.getenv("PREVIEW_PORT", "8501"))
         self.host = os.getenv("PREVIEW_HOST", "127.0.0.1")
         self.preview_app_path = (
-                self.project_root
-                / "app"
-                / "services"
-                / "renderers"
-                / "preview_render.py"
+            self.project_root / "app" / "services" / "renderers" / "preview_render.py"
         )
 
     def is_running(self) -> bool:
@@ -61,9 +57,7 @@ class PreviewRuntimeService:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=(
-                subprocess.CREATE_NO_WINDOW
-                if sys.platform == "win32"
-                else 0
+                subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             ),
         )
 
