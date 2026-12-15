@@ -17,3 +17,11 @@ extend-immutable-calls = [
 pythonVersion = "3.14"
 typeCheckingMode = "basic"
 include = ["app", "tests"]
+
+[tool.coverage.run]
+source = ["app"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+precision = 2

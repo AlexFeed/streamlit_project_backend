@@ -32,8 +32,20 @@ jobs:
       - name: Run Pyright type checker
         run: pyright
 
-      - name: Run unit tests
-        run: python -B -m unittest discover -s tests -v
+      - name: Run unit tests with coverage
+        run: python -B -m coverage run -m unittest discover -s tests -v
+
+      - name: Generate coverage reports
+        run: |
+          python -m coverage report
+          python -m coverage html
+
+      - name: Upload HTML coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: htmlcov/
+          if-no-files-found: error
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

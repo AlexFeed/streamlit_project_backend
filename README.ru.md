@@ -127,6 +127,25 @@ docker build -t streamlit-builder-backend .
    pyright
    ```
 
+   Чтобы измерить покрытие тестами в PowerShell, выполните из корня
+   репозитория бэкенда (первые две команды — если окружение ещё не создано
+   или не активировано):
+   ```powershell
+   py -3.14 -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt -r requirements-dev.txt
+   python -B -m coverage run -m unittest discover -s tests -v
+   python -m coverage report
+   python -m coverage html
+   Start-Process .\htmlcov\index.html
+   ```
+
+   В `htmlcov/index.html` видно, какие строки и ветки в `app/` выполнились.
+   Сервер запускать не нужно. Чтобы скачать отчёт CI, откройте
+   **Actions → Build and Push Backend Docker Image → нужный запуск → Artifacts**.
+   Скачайте и распакуйте `backend-coverage`, затем откройте `index.html`.
+   Минимальный порог покрытия пока не установлен.
+
 ---
 
 ## 🏗 Архитектура и хранение данных

@@ -11,6 +11,10 @@ venv/
 # linters
 .ruff_cache/
 
+# Test coverage
+.coverage
+htmlcov/
+
 # OS
 .DS_Store
 Thumbs.db

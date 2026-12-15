@@ -127,6 +127,21 @@ Suitable for developers who want to run and extend the API, schema validation, o
    pyright
    ```
 
+   To measure test coverage, run from the backend repository root in an
+   activated Python 3.14 virtual environment:
+   ```bash
+   python -m pip install -r requirements.txt -r requirements-dev.txt
+   python -B -m coverage run -m unittest discover -s tests -v
+   python -m coverage report
+   python -m coverage html
+   ```
+
+   Open `htmlcov/index.html` to see which lines and branches in `app/` ran.
+   No server is needed. On GitHub, open
+   **Actions → Build and Push Backend Docker Image → a run → Artifacts**,
+   download and unzip `backend-coverage`, then open `index.html`.
+   No minimum coverage threshold is enforced yet.
+
 ---
 
 ## 🏗 Architecture & Storage
