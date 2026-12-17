@@ -9,7 +9,10 @@ from fastapi.testclient import TestClient
 
 from app.api import preview_routes
 from app.services import auth_service, dataset_service
-from app.services.preview_runtime_service import PreviewRuntimeService
+from app.services.preview_runtime_service import (
+    PreviewRuntimeService,
+    preview_runtime_service,
+)
 from app.services.preview_service import PreviewNotFoundError, PreviewService
 
 
@@ -612,6 +615,53 @@ class PreviewRenderTests(unittest.TestCase):
                 self.assertEqual(len(app.exception), 0)
                 self.assertEqual(len(app.error), 0)
                 self.assertEqual([metric.value for metric in app.metric], ["100"])
+
+    def test_light_theme_preview_uses_light_port_and_embed_options(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            datasets_dir = Path(temp_dir)
+            with patch.object(dataset_service, "DATASETS_DIR", datasets_dir):
+                from io import BytesIO
+                from fastapi import UploadFile
+
+                meta = dataset_service.save_dataset(
+                    user_id="user-1",
+                    file=UploadFile(
+                        filename="sales.csv",
+                        file=BytesIO(b"region,sales\nNorth,10\n"),
+                    ),
+                )
+                schema = make_preview_schema(
+                    "Light",
+                    [
+                        {
+                            "type": "backend_dataset",
+                            "datasetId": meta["datasetId"],
+                            "name": meta["name"],
+                            "fields": ["region", "sales"],
+                        }
+                    ],
+                )
+                schema["dashboard"]["theme"] = "light"
+
+                service = PreviewService(public_url="http://localhost:8501")
+                with (
+                    patch.object(
+                        preview_runtime_service,
+                        "is_running",
+                        return_value=True,
+                    ),
+                    patch.object(
+                        preview_runtime_service,
+                        "ensure_started",
+                    ) as ensure_mock,
+                ):
+                    result = service.create_preview(user_id="user-1", schema=schema)
+
+                ensure_mock.assert_called_once_with("light")
+                self.assertTrue(
+                    result["previewUrl"].startswith("http://localhost:8502/?")
+                )
+                self.assertIn("embed_options=light_theme", result["previewUrl"])
 
 
 if __name__ == "__main__":

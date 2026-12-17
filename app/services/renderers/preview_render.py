@@ -12,7 +12,7 @@ if _BACKEND_ROOT not in sys.path:
 
 from app.domain.datasets import dataset_registry  # noqa: E402
 from app.domain.streamlit_components import (  # noqa: E402
-    NATIVE_PAGE_STYLE,
+    native_page_style,
     render_multipage_dashboard,
 )
 
@@ -28,9 +28,6 @@ st.set_page_config(
     page_icon="📊",
     layout="wide",
 )
-
-# Apply global dark styling before rendering any elements to prevent layout shifts
-st.markdown(NATIVE_PAGE_STYLE, unsafe_allow_html=True)
 
 # The query string is present on the initial preview URL, but Streamlit removes
 # it when st.navigation changes the page path. Persist the ID in Session State
@@ -63,6 +60,8 @@ if response.status_code != 200:
 data = response.json()
 schema = data["schema"]
 datasets_paths = data.get("datasetsPaths") or {}
+theme = str(schema.get("dashboard", {}).get("theme", "dark"))
+st.markdown(native_page_style(theme), unsafe_allow_html=True)
 
 
 def notify_parent_ready():

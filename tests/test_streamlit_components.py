@@ -238,6 +238,41 @@ class ExportCodeQualityTests(unittest.TestCase):
         self.assertIn(".st-key-dashboard_grid_page_main", styles_css)
         self.assertIn(".st-key-dashboard_grid_page_details", styles_css)
 
+    def test_light_theme_styles_and_safe_center_alignment(self):
+        schema = validate_dashboard_schema(
+            {
+                "version": 2,
+                "dashboard": {
+                    "title": "Light",
+                    "theme": "light",
+                    "grid": {"columns": 12},
+                },
+                "dataSources": [
+                    {
+                        "type": "backend_dataset",
+                        "datasetId": "ds-1",
+                        "name": "sales.csv",
+                    }
+                ],
+                "filters": [
+                    {
+                        "id": "flt-1",
+                        "type": "selectbox",
+                        "order": 1,
+                        "layout": {"width": 4, "height": 56},
+                        "field": "region",
+                        "widget": "pills",
+                        "verticalAlignment": "center",
+                    }
+                ],
+                "views": [],
+            }
+        )
+        _, styles_css = generate_export_bundle(schema)
+        self.assertIn("rgba(255, 255, 255, 0.96)", styles_css)
+        self.assertIn("#342f2b !important;", styles_css)
+        self.assertIn("justify-content: safe center !important;", styles_css)
+
 
 if __name__ == "__main__":
     unittest.main()

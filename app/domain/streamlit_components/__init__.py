@@ -59,6 +59,7 @@ from app.domain.streamlit_components.filters import (
     SelectboxFilterDTO,
 )
 from app.domain.streamlit_components.layout_engine import (
+    NATIVE_LIGHT_PAGE_CSS,
     NATIVE_PAGE_CSS,
     NATIVE_PAGE_STYLE,
     apply_filters,
@@ -68,6 +69,8 @@ from app.domain.streamlit_components.layout_engine import (
     dashboard_grid_style,
     generate_component_card,
     grid_pixel_height,
+    native_page_css,
+    native_page_style,
     needs_navigation,
     pack_components,
     pages_from_schema,
@@ -102,6 +105,7 @@ __all__ = [
     "GRID_COLUMN_GAP",
     "GRID_ROW_GAP",
     "GRID_ROW_HEIGHT",
+    "NATIVE_LIGHT_PAGE_CSS",
     "NATIVE_PAGE_CSS",
     "NATIVE_PAGE_STYLE",
     "STREAMLIT_CHROME_HEIGHT",
@@ -161,6 +165,8 @@ __all__ = [
     "generate_component_card",
     "grid_pixel_height",
     "infer_x_type",
+    "native_page_css",
+    "native_page_style",
     "needs_navigation",
     "numeric_series",
     "pack_components",

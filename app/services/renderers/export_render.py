@@ -2,7 +2,6 @@ from typing import Any
 
 from app.domain.streamlit_components import (
     DEFAULT_PAGE_ID,
-    NATIVE_PAGE_CSS,
     BaseFilterComponent,
     ComponentRegistry,
     ExportContext,
@@ -11,6 +10,7 @@ from app.domain.streamlit_components import (
     dashboard_grid_css,
     generate_component_card,
     grid_pixel_height,
+    native_page_css,
     needs_navigation,
     pack_components,
     pages_from_schema,
@@ -52,7 +52,8 @@ def render_export_styles(
     """
     pages = pages_from_schema(schema)
     multipage = needs_navigation(schema, registry=registry)
-    sections = [NATIVE_PAGE_CSS]
+    theme = str(schema.get("dashboard", {}).get("theme", "dark"))
+    sections = [native_page_css(theme)]
 
     # Emit an independent grid-template-rows block per page; multipage apps scope
     # each block by page-specific grid key so switching pages keeps exact grid height.
@@ -70,6 +71,7 @@ def render_export_styles(
                 components_from_schema(schema, page_id, include_nested=True),
                 grid_key=_page_grid_key(page_id, multipage),
                 registry=registry,
+                theme=theme,
             )
         )
 

@@ -583,10 +583,12 @@ class DatasetRegistryTests(unittest.TestCase):
                 zip_buffer = generator_service.build_dashboard_zip("user-1", schema)
                 with zipfile.ZipFile(zip_buffer, "r") as archive:
                     names = set(archive.namelist())
-                    self.assertNotIn("data/sales_table", names)
-                    requirements = archive.read("requirements.txt").decode("utf-8")
+                    self.assertNotIn("dashboard_project/data/sales_table", names)
+                    requirements = archive.read(
+                        "dashboard_project/requirements.txt"
+                    ).decode("utf-8")
                     self.assertIn("sqlalchemy>=2.0", requirements)
-                    app_code = archive.read("app.py").decode("utf-8")
+                    app_code = archive.read("dashboard_project/app.py").decode("utf-8")
                     compile(app_code, "app.py", "exec")
                     self.assertNotIn("secret-must-not-export", app_code)
                     self.assertIn("synthetic_sql", app_code)
@@ -799,9 +801,11 @@ class DatasetRegistryTests(unittest.TestCase):
 
                 zip_buffer = generator_service.build_dashboard_zip("user-1", schema)
                 with zipfile.ZipFile(zip_buffer, "r") as archive:
-                    csv_text = archive.read("data/api-ds-1.csv").decode("utf-8")
+                    csv_text = archive.read(
+                        "dashboard_project/data/api-ds-1.csv"
+                    ).decode("utf-8")
                     self.assertIn("South,25", csv_text)
-                    app_code = archive.read("app.py").decode("utf-8")
+                    app_code = archive.read("dashboard_project/app.py").decode("utf-8")
                     compile(app_code, "app.py", "exec")
                     self.assertNotIn("secret-api-token", app_code)
                     self.assertNotIn("synthetic_api", app_code)

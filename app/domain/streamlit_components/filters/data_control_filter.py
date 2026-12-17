@@ -40,6 +40,33 @@ class DataControlFilterComponent(BaseFilterComponent[DataControlFilterDTO]):
     component_type: ClassVar[str] = "data_control"
     dto_model: ClassVar[type[BaseComponentDTO]] = DataControlFilterDTO
 
+    def custom_css(self, key_class: str) -> list[str]:
+        """Apply horizontal alignment to control labels and toggle widgets.
+
+        Args:
+            key_class: Container CSS class name.
+
+        Returns:
+            List of CSS rule lines scoped to this control widget.
+        """
+        align = self.dto.content_alignment
+        flex_align = {
+            "left": "flex-start",
+            "center": "center",
+            "right": "flex-end",
+        }.get(align, "flex-start")
+        return [
+            f'.{key_class} [data-testid="stWidgetLabel"] {{',
+            "  width: 100%;",
+            f"  justify-content: {flex_align} !important;",
+            f"  text-align: {align} !important;",
+            "}",
+            f'.{key_class} [data-testid="stCheckbox"] {{',
+            "  width: 100%;",
+            f"  justify-content: {flex_align} !important;",
+            "}",
+        ]
+
     def automatic_height(self) -> int:
         """Estimate natural pixel height for a slider, date picker, or toggle widget.
 

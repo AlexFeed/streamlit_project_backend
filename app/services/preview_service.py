@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from app.domain.datasets import dataset_registry
 from app.schemas.dashboard import DashboardSchema, validate_dashboard_schema
 from app.services.dataset_service import get_dataset_meta, get_dataset_path
+from app.services.preview_runtime_service import preview_runtime_service
 from app.services import dataset_service
 
 
@@ -38,6 +39,16 @@ class PreviewService:
         )
         self._public_url = (
             public_url or os.getenv("PREVIEW_PUBLIC_URL", "http://localhost:8501")
+        ).rstrip("/")
+        dark_port = os.getenv("PREVIEW_PORT", "8501")
+        light_port = os.getenv("PREVIEW_LIGHT_PORT", "8502")
+        default_light_url = (
+            self._public_url.replace(f":{dark_port}", f":{light_port}")
+            if f":{dark_port}" in self._public_url
+            else "http://localhost:8502"
+        )
+        self._light_public_url = (
+            os.getenv("PREVIEW_LIGHT_PUBLIC_URL", default_light_url)
         ).rstrip("/")
         self._sql_cache_ttl_seconds = max(
             0,
@@ -365,17 +376,22 @@ class PreviewService:
 
     def _build_client_response(self, session_id: str) -> dict:
         session = self._sessions[session_id]
+        theme = str(session.get("schema", {}).get("dashboard", {}).get("theme", "dark"))
+        if theme == "light" and preview_runtime_service.is_running("dark"):
+            preview_runtime_service.ensure_started("light")
         query = urlencode(
             {
                 "session_id": session_id,
                 "revision": session["revision"],
                 "embed": "true",
+                "embed_options": "light_theme" if theme == "light" else "dark_theme",
             }
         )
 
+        base_url = self._light_public_url if theme == "light" else self._public_url
         return {
             "sessionId": session_id,
-            "previewUrl": f"{self._public_url}/?{query}",
+            "previewUrl": f"{base_url}/?{query}",
             "revision": session["revision"],
             "expiresIn": self._ttl_seconds,
         }

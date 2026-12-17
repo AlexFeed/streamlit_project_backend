@@ -56,13 +56,14 @@ class ProgressComponent(BaseCompactComponent[ProgressDTO]):
         """Estimate natural pixel height for the progress bar card.
 
         Returns:
-            Estimated pixel height including card padding.
+            Estimated pixel height including optional title and card padding.
         """
         padding = max(0, self.dto.padding) * 2
-        return 58 + padding
+        title_height = 22 if self.dto.title.strip() else 0
+        return 58 + title_height + padding
 
     def custom_css(self, key_class: str) -> list[str]:
-        """Color the progress bar fill with the configured hex color.
+        """Color the progress bar fill and apply horizontal text alignment.
 
         Args:
             key_class: Container CSS class name.
@@ -71,7 +72,12 @@ class ProgressComponent(BaseCompactComponent[ProgressDTO]):
             List of CSS rule lines scoped to this progress widget.
         """
         color = self.dto.color
+        align = self.dto.content_alignment
         return [
+            f'.{key_class} [data-testid="stMarkdownContainer"],',
+            f'.{key_class} [data-testid="stProgress"] {{',
+            f"  text-align: {align} !important;",
+            "}",
             f'.{key_class} [data-testid="stProgressBar"] [role="progressbar"] > div {{',
             f"  background-color: {color} !important;",
             "}",
@@ -103,6 +109,8 @@ class ProgressComponent(BaseCompactComponent[ProgressDTO]):
             st.warning("Максимум прогресса должен быть больше минимума.")
             return
 
+        if title := self.dto.title.strip():
+            st.markdown(f"**{title}**")
         ratio = max(0.0, min(1.0, (value - minimum) / (maximum - minimum)))
         text = format_metric(value) if self.dto.show_value else None
         width: Literal["content", "stretch"] | int = self.dto.content_width
@@ -141,6 +149,11 @@ class ProgressComponent(BaseCompactComponent[ProgressDTO]):
         if maximum <= minimum:
             return ["st.warning('Максимум прогресса должен быть больше минимума.')"]
 
+        title = self.dto.title.strip()
+        lines: list[str] = []
+        if title:
+            lines.append(f"st.markdown({f'**{title}**'!r})")
+
         if aggregation == "count":
             calc_lines = [f"    _value = float({df_var}[{field!r}].count())"]
         else:
@@ -151,11 +164,14 @@ class ProgressComponent(BaseCompactComponent[ProgressDTO]):
             ]
         text_expr = "format_metric(_value)" if show_value else "None"
 
-        return [
-            f"if {field!r} not in {df_var}.columns:",
-            "    st.warning('Проверьте поле и агрегацию прогресса.')",
-            "else:",
-            *calc_lines,
-            f"    _ratio = max(0.0, min(1.0, (_value - {minimum!r}) / ({maximum!r} - {minimum!r})))",
-            f"    st.progress(_ratio, text={text_expr}, width={width!r})",
-        ]
+        lines.extend(
+            [
+                f"if {field!r} not in {df_var}.columns:",
+                "    st.warning('Проверьте поле и агрегацию прогресса.')",
+                "else:",
+                *calc_lines,
+                f"    _ratio = max(0.0, min(1.0, (_value - {minimum!r}) / ({maximum!r} - {minimum!r})))",
+                f"    st.progress(_ratio, text={text_expr}, width={width!r})",
+            ]
+        )
+        return lines

@@ -193,15 +193,19 @@ class BaseChartComponent[TChartDto: BaseChartDTO = BaseChartDTO](
             plot_df["x"] = labels
         return plot_df, x_type
 
-    def _base_spec(self, available_height: int) -> dict[str, Any]:
-        """Build the common Vega-Lite sizing, padding, and dark-theme axis config.
+    def _base_spec(
+        self, available_height: int, *, theme: str = "dark"
+    ) -> dict[str, Any]:
+        """Build the common Vega-Lite sizing, padding, and theme-aware axis config.
 
         Args:
             available_height: Inner chart container height in pixels.
+            theme: Active dashboard theme (``"dark"`` or ``"light"``).
 
         Returns:
             Base Vega-Lite specification dictionary.
         """
+        axis_color = "#cbd5e1" if theme == "light" else "#334155"
         return {
             "height": max(120, available_height),
             "autosize": {"type": "fit", "contains": "padding", "resize": True},
@@ -209,7 +213,7 @@ class BaseChartComponent[TChartDto: BaseChartDTO = BaseChartDTO](
             "config": {
                 "background": "transparent",
                 "view": {"stroke": None},
-                "axis": {"domainColor": "#334155", "tickColor": "#334155"},
+                "axis": {"domainColor": axis_color, "tickColor": axis_color},
             },
         }
 
@@ -337,6 +341,9 @@ class BaseChartComponent[TChartDto: BaseChartDTO = BaseChartDTO](
             {"field": "label", "type": "nominal", "title": x_field},
             {"field": "y", "type": "quantitative", "title": y_field, "format": ",.2f"},
         ]
+        theme = str(ctx.schema.get("dashboard", {}).get("theme", "dark"))
+        grid_color = "#e2e8f0" if theme == "light" else "#1f2937"
+        grid_opacity = 0.9 if theme == "light" else 0.75
         encoding = {
             "x": {
                 "field": "x",
@@ -354,13 +361,18 @@ class BaseChartComponent[TChartDto: BaseChartDTO = BaseChartDTO](
                     "labelFontSize": self.dto.axis_label_font_size,
                     "titleColor": self.dto.axis_title_color,
                     "titleFontSize": self.dto.axis_title_font_size,
-                    "gridColor": "#1f2937",
-                    "gridOpacity": 0.75,
+                    "gridColor": grid_color,
+                    "gridOpacity": grid_opacity,
                 },
             },
             "color": self.color_encoding(),
         }
         spec = self.build_spec(plot_df, encoding, tooltip, ctx.content_height)
+        axis_color = "#cbd5e1" if theme == "light" else "#334155"
+        spec.setdefault("config", {})["axis"] = {
+            "domainColor": axis_color,
+            "tickColor": axis_color,
+        }
         st.vega_lite_chart(plot_df, spec, width="stretch", theme=None)
 
     def generate_code(self, ctx: ExportContext) -> list[str]:
