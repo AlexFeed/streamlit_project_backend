@@ -39,6 +39,33 @@ class SelectboxFilterComponent(BaseFilterComponent[SelectboxFilterDTO]):
     component_type: ClassVar[str] = "selectbox"
     dto_model: ClassVar[type[BaseComponentDTO]] = SelectboxFilterDTO
 
+    def custom_css(self, key_class: str) -> list[str]:
+        """Apply horizontal alignment to filter labels and option groups.
+
+        Args:
+            key_class: Container CSS class name.
+
+        Returns:
+            List of CSS rule lines scoped to this filter widget.
+        """
+        align = self.dto.content_alignment
+        flex_align = {
+            "left": "flex-start",
+            "center": "center",
+            "right": "flex-end",
+        }.get(align, "flex-start")
+        return [
+            f'.{key_class} [data-testid="stWidgetLabel"] {{',
+            "  width: 100%;",
+            f"  justify-content: {flex_align} !important;",
+            f"  text-align: {align} !important;",
+            "}",
+            f'.{key_class} [data-testid="stButtonGroup"] > div,',
+            f'.{key_class} [data-testid="stRadio"] > div[role="radiogroup"] {{',
+            f"  justify-content: {flex_align} !important;",
+            "}",
+        ]
+
     def automatic_height(self) -> int:
         """Estimate natural pixel height based on the chosen filter widget variant.
 

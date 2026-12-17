@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app.api.generate_routes import router as generate_router
 from app.services import auth_service, dataset_service
+from app.services.generator_service import build_dashboard_zip
 
 
 def make_export_schema(data_sources: list[dict]) -> dict:
@@ -120,33 +121,37 @@ class GenerateZipRouteTests(unittest.TestCase):
             self.assertEqual(
                 names,
                 {
-                    "app.py",
-                    "styles.css",
-                    "data/sales.csv",
-                    "requirements.txt",
-                    "README.md",
-                    "run_local.bat",
-                    "run_local.sh",
+                    "dashboard_project/app.py",
+                    "dashboard_project/styles.css",
+                    "dashboard_project/data/sales.csv",
+                    "dashboard_project/requirements.txt",
+                    "dashboard_project/README.md",
+                    "dashboard_project/run_local.bat",
+                    "dashboard_project/run_local.sh",
                 },
             )
-            app_code = archive.read("app.py").decode("utf-8")
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
             self.assertNotIn("DASHBOARD_SCHEMA", app_code)
             self.assertNotIn("DATA_SOURCES", app_code)
             self.assertIn(
                 "pd.read_csv(path, encoding='utf-8', low_memory=False)", app_code
             )
-            styles_css = archive.read("styles.css").decode("utf-8")
+            styles_css = archive.read("dashboard_project/styles.css").decode("utf-8")
             self.assertIn(".stApp", styles_css)
             self.assertIn(".st-key-dashboard_grid", styles_css)
-            self.assertEqual(archive.read("data/sales.csv"), csv_bytes)
+            self.assertEqual(
+                archive.read("dashboard_project/data/sales.csv"), csv_bytes
+            )
 
-            requirements = archive.read("requirements.txt").decode("utf-8")
+            requirements = archive.read("dashboard_project/requirements.txt").decode(
+                "utf-8"
+            )
             self.assertIn("streamlit", requirements)
             self.assertIn("pandas", requirements)
             self.assertNotIn("openpyxl", requirements)
             self.assertTrue(
-                archive.read("run_local.sh")
+                archive.read("dashboard_project/run_local.sh")
                 .decode("utf-8")
                 .startswith("#!/usr/bin/env bash\n")
             )
@@ -180,11 +185,13 @@ class GenerateZipRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.content), "r") as archive:
-            self.assertIn("data/report.xlsx", archive.namelist())
-            self.assertIn("styles.css", archive.namelist())
-            requirements = archive.read("requirements.txt").decode("utf-8")
+            self.assertIn("dashboard_project/data/report.xlsx", archive.namelist())
+            self.assertIn("dashboard_project/styles.css", archive.namelist())
+            requirements = archive.read("dashboard_project/requirements.txt").decode(
+                "utf-8"
+            )
             self.assertIn("openpyxl", requirements)
-            app_code = archive.read("app.py").decode("utf-8")
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
             self.assertIn("pd.read_excel(path, sheet_name='Details')", app_code)
 
@@ -230,9 +237,11 @@ class GenerateZipRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         with zipfile.ZipFile(io.BytesIO(response.content), "r") as archive:
-            requirements = archive.read("requirements.txt").decode("utf-8")
+            requirements = archive.read("dashboard_project/requirements.txt").decode(
+                "utf-8"
+            )
             self.assertIn("openpyxl", requirements)
-            app_code = archive.read("app.py").decode("utf-8")
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
             compile(app_code, "app.py", "exec")
             self.assertIn("pd.read_excel(path, sheet_name='Details')", app_code)
             self.assertIn("sep=';'", app_code)
@@ -265,14 +274,17 @@ class GenerateZipRouteTests(unittest.TestCase):
         expected_second_name = f"{second['datasetId']}_sales.csv"
         with zipfile.ZipFile(io.BytesIO(response.content), "r") as archive:
             names = set(archive.namelist())
-            self.assertIn("data/sales.csv", names)
-            self.assertIn(f"data/{expected_second_name}", names)
-            self.assertEqual(archive.read("data/sales.csv"), b"region,sales\nA,10\n")
+            self.assertIn("dashboard_project/data/sales.csv", names)
+            self.assertIn(f"dashboard_project/data/{expected_second_name}", names)
             self.assertEqual(
-                archive.read(f"data/{expected_second_name}"),
+                archive.read("dashboard_project/data/sales.csv"),
+                b"region,sales\nA,10\n",
+            )
+            self.assertEqual(
+                archive.read(f"dashboard_project/data/{expected_second_name}"),
                 b"region,sales\nB,99\n",
             )
-            app_code = archive.read("app.py").decode("utf-8")
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
             self.assertIn(expected_second_name, app_code)
 
     # --- Validation, missing resources, and user isolation ---
@@ -370,6 +382,53 @@ class GenerateZipRouteTests(unittest.TestCase):
 
         build_dashboard_zip("user-1", schema)
         self.assertEqual(schema["dataSources"][1]["name"], "original.csv")
+
+    def test_light_theme_export_includes_config_toml_and_light_chart_grid(self):
+        meta = self._save_csv(
+            "user-1",
+            "sales.csv",
+            b"region,sales\nNorth,100\nSouth,200\n",
+        )
+        schema = make_export_schema(
+            [
+                {
+                    "type": "backend_dataset",
+                    "datasetId": meta["datasetId"],
+                    "name": meta["name"],
+                }
+            ]
+        )
+        schema["dashboard"]["theme"] = "light"
+        schema["views"].append(
+            {
+                "id": "bar-1",
+                "type": "bar_chart",
+                "datasetId": meta["datasetId"],
+                "order": 2,
+                "layout": {"width": 6, "height": 280},
+                "x": "region",
+                "y": "sales",
+                "aggregation": "sum",
+            }
+        )
+
+        buffer = build_dashboard_zip("user-1", schema)
+        with zipfile.ZipFile(buffer, "r") as archive:
+            self.assertIn(
+                "dashboard_project/.streamlit/config.toml", archive.namelist()
+            )
+            config_toml = archive.read(
+                "dashboard_project/.streamlit/config.toml"
+            ).decode("utf-8")
+            self.assertEqual(config_toml, '[theme]\nbase = "light"\n')
+
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
+            compile(app_code, "app.py", "exec")
+            self.assertIn("'gridColor': '#e2e8f0'", app_code)
+            self.assertIn("'domainColor': '#cbd5e1'", app_code)
+
+            styles_css = archive.read("dashboard_project/styles.css").decode("utf-8")
+            self.assertIn("#f8fafc", styles_css)
 
 
 if __name__ == "__main__":

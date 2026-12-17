@@ -79,9 +79,10 @@ class DashboardGrid(BaseModel):
 
 
 class DashboardMeta(BaseModel):
-    """Top-level dashboard metadata (title and grid configuration)."""
+    """Top-level dashboard metadata (title, theme, and grid configuration)."""
 
     title: str = "Untitled dashboard"
+    theme: Literal["dark", "light"] = "dark"
     grid: DashboardGrid = Field(default_factory=DashboardGrid)
 
 

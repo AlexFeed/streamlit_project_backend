@@ -98,12 +98,15 @@ class PageLinkComponent(BaseComponent[PageLinkDTO]):
             "  width: 100% !important;",
             "  height: 100% !important;",
             "}",
-            f'.{key_class} [data-testid="stButton"] button {{',
+            f'.{key_class} [data-testid="stButton"] button,',
+            f'.{key_class} [data-testid="stButton"] button p,',
+            f'.{key_class} [data-testid="stButton"] button span {{',
             "  width: 100% !important;",
             "  height: 100% !important;",
             f"  background: {button_color} !important;",
             f"  border-color: {button_color} !important;",
             f"  color: {text_color} !important;",
+            f"  -webkit-text-fill-color: {text_color} !important;",
             "}",
         ]
 

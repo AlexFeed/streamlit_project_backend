@@ -48,7 +48,7 @@ class MetricComponent(BaseCompactComponent[MetricDTO]):
         return 58 + (18 if self.dto.description else 0) + padding
 
     def custom_css(self, key_class: str) -> list[str]:
-        """Keep metric numbers on a single non-truncated line.
+        """Keep metric numbers on a single non-truncated line and apply horizontal alignment.
 
         Args:
             key_class: CSS class generated from the component's Streamlit key.
@@ -56,9 +56,29 @@ class MetricComponent(BaseCompactComponent[MetricDTO]):
         Returns:
             CSS lines scoped to this component.
         """
+        align = self.dto.content_alignment
+        flex_align = {
+            "left": "flex-start",
+            "center": "center",
+            "right": "flex-end",
+        }.get(align, "flex-start")
         return [
+            f'.{key_class} [data-testid="stMetric"] {{',
+            "  width: 100%;",
+            "  display: flex;",
+            "  flex-direction: column;",
+            f"  align-items: {flex_align} !important;",
+            f"  text-align: {align} !important;",
+            "}",
+            f'.{key_class} [data-testid="stMetricLabel"],',
+            f'.{key_class} [data-testid="stMetricLabel"] > div {{',
+            f"  justify-content: {flex_align} !important;",
+            f"  text-align: {align} !important;",
+            "}",
             f'.{key_class} [data-testid="stMetricValue"],',
             f'.{key_class} [data-testid="stMetricValue"] > div {{',
+            f"  justify-content: {flex_align} !important;",
+            f"  text-align: {align} !important;",
             "  overflow: visible !important;",
             "  text-overflow: clip !important;",
             "  white-space: nowrap !important;",

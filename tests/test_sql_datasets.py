@@ -351,9 +351,13 @@ class SQLDatasetTests(unittest.TestCase):
             self.assertEqual(get_dataframe_spy.call_count, 2)
 
         with zipfile.ZipFile(archive_buffer) as archive:
-            snapshot = archive.read(f"data/{dataset['datasetId']}.csv").decode("utf-8")
-            requirements = archive.read("requirements.txt").decode("utf-8")
-            app_code = archive.read("app.py").decode("utf-8")
+            snapshot = archive.read(
+                f"dashboard_project/data/{dataset['datasetId']}.csv"
+            ).decode("utf-8")
+            requirements = archive.read("dashboard_project/requirements.txt").decode(
+                "utf-8"
+            )
+            app_code = archive.read("dashboard_project/app.py").decode("utf-8")
         self.assertIn("North,10", snapshot)
         self.assertNotIn("psycopg", requirements)
         self.assertNotIn("configEncrypted", app_code)

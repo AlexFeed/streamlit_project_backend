@@ -253,11 +253,15 @@ _FORMAT_METRIC_HELPER = dedent("""\
         return f'{value:,}'.replace(',', ' ')""")
 
 
-def _build_render_vega_chart_helper(used_chart_types: set[str]) -> str:
+def _build_render_vega_chart_helper(
+    used_chart_types: set[str],
+    theme: str = "dark",
+) -> str:
     """Build a compact ``render_vega_chart`` helper containing only used chart branches.
 
     Args:
         used_chart_types: Chart component types on the dashboard; defaults to line charts if empty.
+        theme: Active dashboard theme (``"dark"`` or ``"light"``).
 
     Returns:
         Python source of the helper function.
@@ -265,8 +269,12 @@ def _build_render_vega_chart_helper(used_chart_types: set[str]) -> str:
     active = used_chart_types or {"line_chart"}
     uses_line, uses_area = "line_chart" in active, "area_chart" in active
     uses_bar, uses_scatter = "bar_chart" in active, "scatter_plot" in active
+    grid_color = "#e2e8f0" if theme == "light" else "#1f2937"
+    grid_opacity = 0.9 if theme == "light" else 0.75
+    axis_color = "#cbd5e1" if theme == "light" else "#334155"
 
-    header = dedent("""\
+    header = (
+        dedent("""\
         def render_vega_chart(
             chart_df, *, x_col, y_col, x_title, y_title, chart_type, height,
             layout_width=6, point_limit=400, color='#3b82f6', color_mode='solid',
@@ -346,7 +354,13 @@ def _build_render_vega_chart_helper(used_chart_types: set[str]) -> str:
                     },
                 },
                 'color': color_enc,
-            }""").splitlines()
+            }""")
+        .replace(
+            "'gridColor': '#1f2937', 'gridOpacity': 0.75",
+            f"'gridColor': {grid_color!r}, 'gridOpacity': {grid_opacity}",
+        )
+        .splitlines()
+    )
 
     mark_map = [
         (
@@ -377,17 +391,17 @@ def _build_render_vega_chart_helper(used_chart_types: set[str]) -> str:
             header.append(f"    {branch if i > 0 else f'if chart_type == {key!r}:'}")
             header.append(f"        {stmt}")
 
-    spec_lines = dedent("""\
-        spec = {
+    spec_lines = dedent(f"""\
+        spec = {{
             'height': max(120, height),
-            'autosize': {'type': 'fit', 'contains': 'padding', 'resize': True},
-            'padding': {'top': 4, 'right': 4, 'bottom': 4, 'left': 4},
-            'config': {
+            'autosize': {{'type': 'fit', 'contains': 'padding', 'resize': True}},
+            'padding': {{'top': 4, 'right': 4, 'bottom': 4, 'left': 4}},
+            'config': {{
                 'background': 'transparent',
-                'view': {'stroke': None},
-                'axis': {'domainColor': '#334155', 'tickColor': '#334155'},
-            },
-        }""").splitlines()
+                'view': {{'stroke': None}},
+                'axis': {{'domainColor': {axis_color!r}, 'tickColor': {axis_color!r}}},
+            }},
+        }}""").splitlines()
     header.extend(f"    {line}" for line in spec_lines)
 
     spec_variants: list[tuple[str, list[str]]] = []
@@ -452,12 +466,14 @@ def _build_render_vega_chart_helper(used_chart_types: set[str]) -> str:
 def build_export_helpers_code(
     used_helpers: set[str],
     used_chart_types: set[str] | None = None,
+    theme: str = "dark",
 ) -> list[str]:
     """Assemble only the helper functions actually used by an exported dashboard.
 
     Args:
         used_helpers: Helper names requested during export code generation.
         used_chart_types: Chart component types present on the dashboard.
+        theme: Active dashboard theme (``"dark"`` or ``"light"``).
 
     Returns:
         Python lines for the ``# Helpers`` section, or an empty list if none are needed.
@@ -468,7 +484,9 @@ def build_export_helpers_code(
     if "format_metric" in used_helpers:
         blocks.append(_FORMAT_METRIC_HELPER)
     if "render_vega_chart" in used_helpers:
-        blocks.append(_build_render_vega_chart_helper(used_chart_types or set()))
+        blocks.append(
+            _build_render_vega_chart_helper(used_chart_types or set(), theme=theme)
+        )
 
     if not blocks:
         return []

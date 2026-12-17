@@ -114,6 +114,21 @@ header[data-testid="stHeader"] {
   border-radius: 11px;
   background: #0b0e14;
 }
+[data-testid="stButtonGroup"] button[aria-pressed="true"],
+[data-testid="stButtonGroup"] button[data-selected="true"],
+[data-testid="stBaseButton-pillsActive"],
+[data-testid="stBaseButton-segmented_controlActive"] {
+  background-color: #f47721 !important;
+  border-color: #f47721 !important;
+  color: #ffffff !important;
+}
+[data-testid="stButtonGroup"] button[aria-pressed="true"] *,
+[data-testid="stButtonGroup"] button[data-selected="true"] *,
+[data-testid="stBaseButton-pillsActive"] *,
+[data-testid="stBaseButton-segmented_controlActive"] * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
 footer {
   display: none !important;
   visibility: hidden;
@@ -126,6 +141,144 @@ footer {
 }"""
 
 NATIVE_PAGE_STYLE = f"\n<style>\n{NATIVE_PAGE_CSS}\n</style>\n"
+
+NATIVE_LIGHT_PAGE_CSS = """\
+.stApp {
+  background:
+    radial-gradient(circle at 80% -10%, rgba(59, 130, 246, .06), transparent 32rem),
+    radial-gradient(circle at 8% 6%, rgba(14, 165, 233, .05), transparent 25rem),
+    #f8fafc;
+  color: #342f2b;
+}
+[data-testid="stHeader"],
+header[data-testid="stHeader"] {
+  display: none !important;
+}
+.block-container {
+  width: 100%;
+  max-width: 100%;
+  padding: 1.5rem 1rem 2rem;
+}
+.block-container h1 {
+  margin: 0;
+  color: #0f172a;
+  font-size: clamp(1.7rem, 2.7vw, 2.45rem);
+  font-weight: 760;
+  letter-spacing: -.045em;
+  line-height: 1.25;
+}
+[data-testid="stCaptionContainer"] {
+  margin: .4rem 0 1.5rem;
+  color: #64748b;
+  font-size: 0.92rem;
+}
+[data-testid="stVerticalBlockBorderWrapper"] {
+  border-color: rgba(15, 23, 42, .12);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, .05);
+}
+[data-testid="stMetric"] {
+  padding: .25rem .15rem;
+}
+[data-testid="stMetricLabel"] {
+  color: #64748b;
+}
+[data-testid="stMetricValue"] {
+  color: #0f172a;
+  font-size: clamp(1.35rem, 2vw, 2rem);
+  font-weight: 760;
+  letter-spacing: -.04em;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: nowrap !important;
+}
+[data-testid="stMetricValue"] > div {
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: nowrap !important;
+}
+[data-testid="stElementToolbar"] {
+  top: .35rem !important;
+  right: .35rem !important;
+  z-index: 1000 !important;
+  overflow: visible !important;
+  border: 1px solid rgba(15, 23, 42, .12) !important;
+  border-radius: 9px !important;
+  background: #ffffff !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, .10) !important;
+}
+[data-testid="stElementToolbar"] button {
+  color: #475569 !important;
+  background: transparent !important;
+}
+[data-testid="stElementToolbar"] button:hover {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, .06) !important;
+}
+[data-testid="stSelectbox"] label {
+  color: #334155;
+  font-size: .86rem;
+  font-weight: 650;
+}
+[data-baseweb="select"] > div {
+  min-height: 44px;
+  border-color: rgba(15, 23, 42, .16);
+  border-radius: 11px;
+  background: #ffffff;
+  color: #0f172a;
+}
+[data-baseweb="input"],
+[data-baseweb="input"] > div,
+[data-baseweb="input"] input,
+[data-testid="stDateInput"] > div > div {
+  background-color: #ffffff !important;
+  border-color: rgba(15, 23, 42, .16) !important;
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  opacity: 1 !important;
+}
+[data-testid="stButtonGroup"] button:not([aria-pressed="true"]):not([data-selected="true"]):not([data-testid$="Active"]),
+[data-testid="stBaseButton-pills"]:not([aria-pressed="true"]):not([data-selected="true"]),
+[data-testid="stBaseButton-segmented_control"]:not([aria-pressed="true"]):not([data-selected="true"]) {
+  background-color: #ffffff !important;
+  border-color: rgba(15, 23, 42, .16) !important;
+}
+[data-testid="stButtonGroup"] button[aria-pressed="true"],
+[data-testid="stButtonGroup"] button[data-selected="true"],
+[data-testid="stBaseButton-pillsActive"],
+[data-testid="stBaseButton-segmented_controlActive"] {
+  background-color: #f47721 !important;
+  border-color: #f47721 !important;
+  color: #ffffff !important;
+}
+[data-testid="stButtonGroup"] button[aria-pressed="true"] *,
+[data-testid="stButtonGroup"] button[data-selected="true"] *,
+[data-testid="stBaseButton-pillsActive"] *,
+[data-testid="stBaseButton-segmented_controlActive"] * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+}
+footer {
+  display: none !important;
+  visibility: hidden;
+}
+@media (max-width: 760px) {
+  .block-container {
+    padding-right: 1rem;
+    padding-left: 1rem;
+  }
+}"""
+
+
+def native_page_css(theme: str = "dark") -> str:
+    """Return global Streamlit page CSS matching the requested ``theme``."""
+    return NATIVE_LIGHT_PAGE_CSS if theme == "light" else NATIVE_PAGE_CSS
+
+
+def native_page_style(theme: str = "dark") -> str:
+    """Wrap global Streamlit page CSS in ``<style>`` tags for ``theme``."""
+    return f"\n<style>\n{native_page_css(theme)}\n</style>\n"
 
 
 def resolve_content_height(
@@ -497,6 +650,7 @@ def dashboard_grid_css(
     *,
     grid_key: str = "dashboard_grid",
     registry: ComponentRegistry | None = None,
+    theme: str = "dark",
 ) -> str:
     """Generate CSS rules (without ``<style>`` tags) for a dashboard grid and cards.
 
@@ -574,10 +728,15 @@ def dashboard_grid_css(
         comp = get_component(raw)
         key_class = f"st-key-{comp.container_key()}"
         if comp.show_background():
+            bg = (
+                "rgba(255, 255, 255, 0.96)"
+                if theme == "light"
+                else "rgba(24, 24, 27, 0.58)"
+            )
             rules.extend(
                 [
                     f".{key_class} {{",
-                    "  background: rgba(24, 24, 27, 0.58);",
+                    f"  background: {bg};",
                     "  border-radius: 0.75rem;",
                     "}",
                 ]
@@ -614,6 +773,18 @@ def dashboard_grid_css(
                     "}",
                 ]
             )
+        elif comp.dto.vertical_alignment == "center":
+            rules.extend(
+                [
+                    (
+                        f".{key_class}, "
+                        f'.{key_class} > [data-testid="stVerticalBlock"], '
+                        f'.{key_class} [data-testid="stVerticalBlockBorderWrapper"] > [data-testid="stVerticalBlock"] {{'
+                    ),
+                    "  justify-content: safe center !important;",
+                    "}",
+                ]
+            )
 
         padding, inline_padding = comp.container_padding()
         rules.extend(
@@ -626,14 +797,19 @@ def dashboard_grid_css(
         )
 
         typography = (
-            f".{key_class} p, .{key_class} label, .{key_class} button, .{key_class} a, "
+            f".{key_class} p, .{key_class} label, .{key_class} button, .{key_class} button span, "
+            f".{key_class} input, .{key_class} a, "
             f'.{key_class} [data-testid="stMetricValue"], '
             f'.{key_class} [data-testid="stMetricLabel"]'
         )
+        text_color = comp.dto.element_text_color
+        if theme == "light" and text_color.lower() == "#d4d4d8":
+            text_color = "#342f2b"
         rules.extend(
             [
                 f"{typography} {{",
-                f"  color: {comp.dto.element_text_color} !important;",
+                f"  color: {text_color} !important;",
+                f"  -webkit-text-fill-color: {text_color} !important;",
                 f"  font-weight: {comp.dto.element_font_weight} !important;",
                 f"  font-style: {comp.dto.element_font_style} !important;",
             ]
@@ -669,6 +845,7 @@ def dashboard_grid_style(
     *,
     grid_key: str = "dashboard_grid",
     registry: ComponentRegistry | None = None,
+    theme: str = "dark",
 ) -> str:
     """Wrap generated grid CSS in ``<style>...</style>`` tags for Streamlit markdown.
 
@@ -677,12 +854,17 @@ def dashboard_grid_style(
         components: Full list of page components (root + nested) for card styling.
         grid_key: Streamlit container key scoping the CSS Grid selector.
         registry: Optional custom ``ComponentRegistry``.
+        theme: Active dashboard theme (``"dark"`` or ``"light"``).
 
     Returns:
         HTML ``<style>`` block string.
     """
     css = dashboard_grid_css(
-        placements, components, grid_key=grid_key, registry=registry
+        placements,
+        components,
+        grid_key=grid_key,
+        registry=registry,
+        theme=theme,
     )
     return f"<style>\n{css}\n</style>"
 
@@ -745,7 +927,8 @@ def render_dashboard(
     if not placements or not datasets:
         return
 
-    st.markdown(NATIVE_PAGE_STYLE, unsafe_allow_html=True)
+    theme = str(schema.get("dashboard", {}).get("theme", "dark"))
+    st.markdown(native_page_style(theme), unsafe_allow_html=True)
     st.markdown(
         dashboard_grid_style(
             placements,
@@ -753,6 +936,7 @@ def render_dashboard(
             # list is used only for each nested card's appearance rules.
             components_from_schema(schema, page_id, include_nested=True),
             registry=active_registry,
+            theme=theme,
         ),
         unsafe_allow_html=True,
     )

@@ -225,7 +225,12 @@ def generate_export_bundle(schema: dict) -> tuple[str, str]:
         export_schema,
         dataset_vars=dataset_vars,
     )
-    helpers_lines = build_export_helpers_code(used_helpers, used_chart_types)
+    theme = str(export_schema.get("dashboard", {}).get("theme", "dark"))
+    helpers_lines = build_export_helpers_code(
+        used_helpers,
+        used_chart_types,
+        theme=theme,
+    )
     styles_css = render_export_styles(export_schema)
 
     code: list[str] = []
@@ -352,22 +357,29 @@ def build_dashboard_zip(user_id: str, schema: dict) -> io.BytesIO:
     export_schema = {**schema, "dataSources": resolved_sources}
     code, styles_css = generate_export_bundle(export_schema)
 
+    root_dir = "dashboard_project"
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
-        zip_file.writestr("app.py", code)
-        zip_file.writestr("styles.css", styles_css)
+        theme = str(schema.get("dashboard", {}).get("theme", "dark"))
+        zip_file.writestr(f"{root_dir}/app.py", code)
+        zip_file.writestr(f"{root_dir}/styles.css", styles_css)
+        if theme == "light":
+            zip_file.writestr(
+                f"{root_dir}/.streamlit/config.toml",
+                '[theme]\nbase = "light"\n',
+            )
         for dataset_path, file_name, dataset_content in dataset_files:
             if dataset_content is not None:
-                zip_file.writestr(f"data/{file_name}", dataset_content)
+                zip_file.writestr(f"{root_dir}/data/{file_name}", dataset_content)
             elif dataset_path is not None:
-                zip_file.write(dataset_path, f"data/{file_name}")
+                zip_file.write(dataset_path, f"{root_dir}/data/{file_name}")
         zip_file.writestr(
-            "requirements.txt",
+            f"{root_dir}/requirements.txt",
             _build_requirements_txt(resolved_sources, export_schema),
         )
-        zip_file.writestr("README.md", EXPORT_README_MD)
-        zip_file.writestr("run_local.bat", EXPORT_RUN_LOCAL_BAT)
-        zip_file.writestr("run_local.sh", EXPORT_RUN_LOCAL_SH)
+        zip_file.writestr(f"{root_dir}/README.md", EXPORT_README_MD)
+        zip_file.writestr(f"{root_dir}/run_local.bat", EXPORT_RUN_LOCAL_BAT)
+        zip_file.writestr(f"{root_dir}/run_local.sh", EXPORT_RUN_LOCAL_SH)
 
     buffer.seek(0)
     return buffer
